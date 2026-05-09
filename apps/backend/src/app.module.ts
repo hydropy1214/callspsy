@@ -22,6 +22,9 @@ import { SipServiceModule } from './services/sip/sip.module';
 import { DialerModule } from './modules/dialer/dialer.module';
 import { CryptoModule } from './services/crypto/crypto.module';
 import { SystemModule } from './modules/system/system.module';
+import { WebhooksModule } from './modules/webhooks/webhooks.module';
+import { APP_GUARD } from '@nestjs/core';
+import { UserThrottlerGuard } from './guards/user-throttler.guard';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -82,8 +85,14 @@ import { HealthController } from './health.controller';
     SipServiceModule,
     DialerModule,
     SystemModule,
+    WebhooksModule,
   ],
   controllers: [HealthController],
-  providers: [],
+  providers: [
+    {
+      provide:  APP_GUARD,
+      useClass: UserThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}

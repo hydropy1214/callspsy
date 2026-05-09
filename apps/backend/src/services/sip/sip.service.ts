@@ -95,7 +95,7 @@ export class SipService {
 
     // Update campaign aggregate counters
     if (payload.campaignId) {
-      const counters: any = { activeCalls: { decrement: 1 } };
+      const counters: any = {};
 
       if (isAnswered) {
         counters.answeredCalls = { increment: 1 };
@@ -111,10 +111,29 @@ export class SipService {
       }
 
       try {
-        await this.prisma.campaign.update({
-          where: { id: payload.campaignId },
-          data: counters,
-        });
+        // Clamp activeCalls to ≥0, update other counters, recompute avgDuration in one shot
+        const cid = payload.campaignId;
+        const dur  = payload.duration ?? 0;
+        await this.prisma.$executeRawUnsafe(`
+          UPDATE "Campaign"
+          SET
+            "activeCalls" = GREATEST(0, "activeCalls" - 1),
+            "updatedAt"   = NOW()
+          WHERE id = '${cid}'
+        `);
+        if (Object.keys(counters).length > 0) {
+          await this.prisma.campaign.update({ where: { id: cid }, data: counters });
+        }
+        // Recompute avgDuration after answered-call counters are updated
+        if (isAnswered) {
+          await this.prisma.$executeRawUnsafe(`
+            UPDATE "Campaign"
+            SET "avgDuration" = CASE WHEN "answeredCalls" > 0
+                                     THEN CAST("totalDuration" AS float) / "answeredCalls"
+                                     ELSE 0 END
+            WHERE id = '${cid}'
+          `);
+        }
       } catch {}
 
       // Broadcast to WebSocket subscribers

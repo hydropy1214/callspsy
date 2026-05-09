@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
-import { CreditCard, Check, Zap, Loader2, ExternalLink } from 'lucide-react'
+import { CreditCard, Check, Zap, Loader2, ExternalLink, AlertTriangle, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -21,13 +21,14 @@ const PLAN_HIGHLIGHTS: Record<string, boolean> = {
 
 export default function BillingPage() {
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null)
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false)
 
   const { data: plans = [] } = useQuery({
     queryKey: ['billing', 'plans'],
     queryFn: () => api.get('/billing/plans').then(r => r.data),
   })
 
-  const { data: subscription } = useQuery({
+  const { data: subscription, refetch: refetchSub } = useQuery({
     queryKey: ['billing', 'subscription'],
     queryFn: () => api.get('/billing/subscription').then(r => r.data),
   })
@@ -42,6 +43,16 @@ export default function BillingPage() {
       }
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Checkout failed'),
+  })
+
+  const cancelMutation = useMutation({
+    mutationFn: () => api.post('/billing/cancel').then(r => r.data),
+    onSuccess: () => {
+      toast.success('Subscription cancelled. Access continues until end of billing period.')
+      setShowCancelConfirm(false)
+      refetchSub()
+    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Cancellation failed. Contact support@callspsy.com.'),
   })
 
   const currentPlan = subscription?.plan ?? 'TRIAL'
@@ -142,7 +153,7 @@ export default function BillingPage() {
                   </div>
                 ) : plan.id === 'ENTERPRISE' ? (
                   <a
-                    href="mailto:sales@voxora.io"
+                    href="mailto:sales@callspsy.com"
                     className="flex items-center justify-center gap-2 w-full py-2.5 rounded-lg border border-yellow-500/30 text-yellow-400 hover:bg-yellow-500/10 text-sm transition-all"
                   >
                     Contact Sales <ExternalLink className="h-3.5 w-3.5" />
@@ -168,6 +179,51 @@ export default function BillingPage() {
         </div>
       </div>
 
+      {/* Cancel subscription */}
+      {subscription && subscription.plan !== 'TRIAL' && subscription.status === 'ACTIVE' && (
+        <div className="bg-card border border-border rounded-xl p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <AlertTriangle className="h-4 w-4 text-red-400" />
+            <h3 className="font-semibold text-sm">Cancel Subscription</h3>
+          </div>
+          {!showCancelConfirm ? (
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">
+                You will retain access until the end of your current billing period.
+              </p>
+              <button
+                onClick={() => setShowCancelConfirm(true)}
+                className="ml-4 px-3 py-1.5 text-xs border border-red-500/30 text-red-400 rounded-lg hover:bg-red-500/10 transition-colors flex-shrink-0"
+              >
+                Cancel Plan
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm text-red-400">
+                Are you sure? You will lose access to {subscription.planDetails?.name ?? subscription.plan} features at end of period.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => cancelMutation.mutate()}
+                  disabled={cancelMutation.isPending}
+                  className="px-4 py-2 bg-red-500 text-white text-xs rounded-lg hover:bg-red-600 transition-colors flex items-center gap-2 disabled:opacity-50"
+                >
+                  {cancelMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  Yes, cancel my plan
+                </button>
+                <button
+                  onClick={() => setShowCancelConfirm(false)}
+                  className="px-4 py-2 border border-border text-xs rounded-lg hover:bg-accent transition-colors"
+                >
+                  Keep my plan
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Billing info */}
       <div className="bg-card border border-border rounded-xl p-5">
         <div className="flex items-center gap-2 mb-4">
@@ -175,7 +231,7 @@ export default function BillingPage() {
           <h3 className="font-semibold">Billing Information</h3>
         </div>
         <p className="text-sm text-muted-foreground">
-          Billing is managed through Stripe. All plans include unlimited API access.
+          Billing is managed through Stripe. Paid plans include unlimited calls, contacts, and campaigns.
           Invoices are sent monthly to your registered email.
         </p>
         {subscription?.invoices?.length > 0 && (

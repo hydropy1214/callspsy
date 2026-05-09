@@ -221,7 +221,7 @@ export class GatewayManagerService implements OnModuleInit {
 
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Voxora SIP Gateway: ${cfg.name}
+  CallsPsy SIP Gateway: ${cfg.name}
   Account ID: ${cfg.id}
   Transport: ${transport.toUpperCase()}
   Auto-generated — do not edit manually.

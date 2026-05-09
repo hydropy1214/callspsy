@@ -189,6 +189,58 @@ export class SipAccountsService implements OnModuleInit {
   }
 
   /**
+   * Pre-flight credential test — validates SIP credentials without saving.
+   * Creates a temporary gateway in FreeSWITCH, waits up to 10s for REGISTER,
+   * then removes it regardless of outcome.
+   */
+  async testCredentials(dto: {
+    sipServer: string;
+    username: string;
+    password: string;
+    sipPort?: number;
+    transport?: string;
+  }) {
+    const tempId = `preflight-${Date.now()}`;
+    const transport = (dto.transport ?? 'UDP').toLowerCase() as 'udp' | 'tcp' | 'tls';
+    const port = dto.sipPort ?? (transport === 'tls' ? 5061 : 5060);
+
+    try {
+      const regResult = await this.gatewayManager.register({
+        id:                 tempId,
+        name:               'Preflight Test',
+        sipServer:          dto.sipServer,
+        sipPort:            port,
+        username:           dto.username,
+        password:           dto.password,
+        transport,
+        maxConcurrentCalls: 1,
+      });
+
+      if (!regResult.success) {
+        return { success: false, status: 'FAILED', detail: regResult.error ?? 'Gateway registration failed' };
+      }
+
+      // Wait up to 10s for registration
+      let status = 'UNKNOWN';
+      for (let i = 0; i < 5; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        status = await this.gatewayManager.getStatus(tempId);
+        if (status === 'REGISTERED') break;
+      }
+
+      return {
+        success: status === 'REGISTERED',
+        status,
+        detail: status === 'REGISTERED'
+          ? `Credentials verified — ${dto.username}@${dto.sipServer} registered successfully`
+          : `Registration not confirmed after 10s (status: ${status}). Check credentials and server.`,
+      };
+    } finally {
+      await this.gatewayManager.unregister(tempId).catch(() => {});
+    }
+  }
+
+  /**
    * Get the plaintext password for a SIP account (used by campaign processor).
    */
   async getPlaintextPassword(id: string): Promise<string> {

@@ -45,17 +45,23 @@ async function bootstrap() {
     crossOriginEmbedderPolicy: false,
   }));
 
-  // CORS — allow configured frontend URL + localhost in dev
+  // CORS — allow configured frontend URL + canonical domain variants
   const frontendUrl = configService.get('FRONTEND_URL', 'http://localhost:3000');
-  const corsOrigins = isProd
-    ? [frontendUrl]
+  const domain      = configService.get('DOMAIN', '');
+
+  const corsOrigins: string[] = isProd
+    ? [
+        frontendUrl,
+        // Always allow both www and non-www for the configured domain
+        ...(domain ? [`https://${domain}`, `https://www.${domain}`] : []),
+      ].filter((v, i, a) => v && a.indexOf(v) === i)   // deduplicate
     : [frontendUrl, 'http://localhost:3000', 'http://127.0.0.1:3000'];
 
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Request-ID'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Request-ID', 'X-Webhook-Signature'],
   });
 
   // Global API prefix
@@ -83,8 +89,9 @@ async function bootstrap() {
   if (!isProd || configService.get('SWAGGER_ENABLED') === 'true') {
     const swaggerConfig = new DocumentBuilder()
       .setTitle('CallsPsy API')
-      .setDescription('CallsPsy SIP Broadcasting Platform — REST API Reference')
+      .setDescription('CallsPsy — Cloud SIP Voice Broadcasting Platform — REST API Reference')
       .setVersion('1.0')
+      .setContact('CallsPsy Support', 'https://callspsy.com', 'support@callspsy.com')
       .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'access-token')
       .addTag('Auth', 'Authentication and user management')
       .addTag('Dialer', 'Web-based click-to-call')
@@ -92,6 +99,7 @@ async function bootstrap() {
       .addTag('Contacts', 'Contact list management')
       .addTag('Audio Files', 'Audio upload and management')
       .addTag('SIP Accounts', 'SIP provider configuration')
+      .addTag('Webhooks', 'Outbound HTTP callbacks for call events')
       .addTag('Analytics', 'Performance reporting and analytics')
       .addTag('System', 'Health and system status')
       .build();
@@ -129,7 +137,10 @@ async function bootstrap() {
 
   await app.listen(port, '0.0.0.0');
 
+  const publicDomain = configService.get('DOMAIN', '');
+  const appUrl = publicDomain ? `https://${publicDomain}` : `http://0.0.0.0:${port}`;
   logger.log(`🚀 CallsPsy API running on http://0.0.0.0:${port} [${nodeEnv}]`);
+  logger.log(`🌐 Public URL: ${appUrl}`);
   logger.log(`🗄  Database connected | 📡 WebSocket ready`);
 }
 

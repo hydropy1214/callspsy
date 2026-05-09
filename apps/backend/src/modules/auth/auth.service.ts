@@ -100,15 +100,21 @@ export class AuthService {
   }
 
   async refreshTokens(userId: string, refreshToken: string) {
+    return this.refreshByToken(refreshToken, userId);
+  }
+
+  async refreshByToken(refreshToken: string, expectedUserId?: string) {
     const tokenRecord = await this.prisma.refreshToken.findUnique({ where: { token: refreshToken } });
     if (!tokenRecord || tokenRecord.revoked || tokenRecord.expiresAt < new Date()) {
       throw new UnauthorizedException('Invalid refresh token');
     }
-    if (tokenRecord.userId !== userId) throw new UnauthorizedException('Token mismatch');
+    if (expectedUserId && tokenRecord.userId !== expectedUserId) {
+      throw new UnauthorizedException('Token mismatch');
+    }
 
     await this.prisma.refreshToken.update({ where: { id: tokenRecord.id }, data: { revoked: true } });
 
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.prisma.user.findUnique({ where: { id: tokenRecord.userId } });
     return this.generateTokens(user.id, user.email, user.role);
   }
 
@@ -184,11 +190,12 @@ export class AuthService {
   }
 
   private async generateTokens(userId: string, email: string, role: string) {
+    const jti = require('crypto').randomUUID();
     const payload = { sub: userId, email, role };
 
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload),
-      this.jwtService.signAsync(payload, {
+      this.jwtService.signAsync({ ...payload, jti }, {
         secret: this.configService.get('JWT_REFRESH_SECRET'),
         expiresIn: this.configService.get('JWT_REFRESH_EXPIRES_IN', '7d'),
       }),

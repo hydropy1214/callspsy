@@ -29,9 +29,9 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Refresh access token' })
-  async refresh(@Body() body: { userId: string; refreshToken: string }) {
-    return this.authService.refreshTokens(body.userId, body.refreshToken);
+  @ApiOperation({ summary: 'Refresh access token — only refreshToken required in body' })
+  async refresh(@Body() body: { refreshToken: string; userId?: string }) {
+    return this.authService.refreshByToken(body.refreshToken);
   }
 
   @Post('logout')

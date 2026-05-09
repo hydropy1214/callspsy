@@ -44,6 +44,7 @@ model User {
   campaigns         Campaign[]
   apiKeys           ApiKey[]
   dialerLogs        DialerLog[]
+  webhooks          Webhook[]
 
   @@index([email])
   @@index([organizationId])
@@ -487,9 +488,11 @@ model Subscription {
 }
 
 enum BillingPlan {
+  FREE
   TRIAL
   STARTER
   GROWTH
+  SCALE
   PRO
   ENTERPRISE
 }
@@ -542,6 +545,54 @@ model UsageRecord {
   @@index([subscriptionId])
   @@index([metric])
   @@index([recordedAt])
+}
+
+// ─────────────────────────────────────────
+// Webhooks — outbound HTTP call event callbacks
+// ─────────────────────────────────────────
+
+model Webhook {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name        String
+  url         String
+  secret      String    // HMAC-SHA256 signing secret
+  events      String[]  // e.g. ["call.answered", "call.completed", "campaign.completed"]
+
+  active      Boolean   @default(true)
+  failCount   Int       @default(0)
+  lastFiredAt DateTime?
+  lastError   String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  deliveries  WebhookDelivery[]
+
+  @@index([userId])
+  @@index([active])
+}
+
+model WebhookDelivery {
+  id          String    @id @default(uuid())
+  webhookId   String
+  webhook     Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  event       String
+  payload     Json
+  statusCode  Int?
+  response    String?   @db.Text
+  duration    Int?      // ms
+  success     Boolean   @default(false)
+  attempt     Int       @default(1)
+
+  createdAt   DateTime  @default(now())
+
+  @@index([webhookId])
+  @@index([event])
+  @@index([createdAt])
 }
 
 // ─────────────────────────────────────────

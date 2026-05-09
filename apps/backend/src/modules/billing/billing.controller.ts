@@ -32,6 +32,14 @@ export class BillingController {
     return this.service.createCheckoutSession(req.user.id, body.plan);
   }
 
+  @Post('cancel')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Cancel current subscription at period end' })
+  cancelSubscription(@Req() req) {
+    return this.service.cancelSubscription(req.user.id);
+  }
+
   @Post('webhook')
   @ApiOperation({ summary: 'Stripe webhook endpoint' })
   async webhook(

@@ -50,6 +50,42 @@ function detectProvider(host: string): { transport: string; port: number; label:
   return null
 }
 
+// ── Pre-flight credential test button ────────────────────────────
+function TestCredsButton({ sipServer, username, password, transport, sipPort }: {
+  sipServer: string; username: string; password: string; transport?: string; sipPort?: number
+}) {
+  const [result, setResult] = useState<{ success: boolean; status: string; detail?: string } | null>(null)
+  const mut = useMutation({
+    mutationFn: () => api.post('/sip-accounts/test-credentials', { sipServer, username, password, transport, sipPort }).then(r => r.data),
+    onSuccess: (d) => setResult(d),
+    onError: (e: any) => setResult({ success: false, status: 'ERROR', detail: e.response?.data?.message || 'Connection failed' }),
+  })
+
+  const canTest = !!(sipServer && username && password)
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        onClick={() => { setResult(null); mut.mutate() }}
+        disabled={!canTest || mut.isPending}
+        className="px-4 py-2.5 border border-brand-500/30 text-brand-400 rounded-lg text-sm font-medium hover:bg-brand-500/10 transition-all disabled:opacity-40 flex items-center gap-2"
+      >
+        {mut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <TestTube className="h-4 w-4" />}
+        Test
+      </button>
+      {result && (
+        <span className={cn('text-xs px-2 py-1 rounded-lg',
+          result.success ? 'text-green-400 bg-green-500/10' : 'text-red-400 bg-red-500/10',
+        )}>
+          {result.success ? '✓ ' : '✗ '}{result.status}
+          {result.detail && ` — ${result.detail}`}
+        </span>
+      )}
+    </div>
+  )
+}
+
 // ── Add/Edit SIP Account Form ────────────────────────────────────
 function SipAccountForm({ initial, onSave, onCancel }: {
   initial?: any; onSave: (d: any) => void; onCancel: () => void
@@ -61,7 +97,7 @@ function SipAccountForm({ initial, onSave, onCancel }: {
     username:          initial?.username          ?? '',
     password:          '',
     transport:         initial?.transport         ?? 'UDP',
-    callerIdName:      initial?.callerIdName      ?? 'Voxora',
+    callerIdName:      initial?.callerIdName      ?? 'CallsPsy',
     callerIdNumber:    initial?.callerIdNumber    ?? '',
     maxConcurrentCalls: initial?.maxConcurrentCalls ?? 10,
     callsPerSecond:    initial?.callsPerSecond    ?? 1,
@@ -101,7 +137,7 @@ function SipAccountForm({ initial, onSave, onCancel }: {
       {/* Name */}
       <div className="space-y-1.5">
         <label className={labelCls}>Account Name *</label>
-        <input value={form.name} onChange={set('name')} placeholder="e.g. Vonage Primary, Twilio US"
+        <input value={form.name} onChange={set('name')} placeholder="e.g. Primary SIP Account, US East"
           className={inputCls} />
         <p className="text-xs text-muted-foreground">A friendly label to identify this SIP account</p>
       </div>
@@ -111,12 +147,12 @@ function SipAccountForm({ initial, onSave, onCancel }: {
         <div className="col-span-2 space-y-1.5">
           <label className={labelCls}>SIP Server / Host *</label>
           <input value={form.sipServer} onChange={handleSipServer}
-            placeholder="e.g. edge3-tlssbc2va.prod.vonedge.com"
+            placeholder="e.g. sip.yourprovider.com"
             className={inputCls} />
           {detectedProvider && (
             <div className="flex items-center gap-1.5 text-xs text-brand-400">
               <CheckCircle2 className="h-3 w-3" />
-              Auto-configured for {detectedProvider} (transport + port set automatically)
+              Provider detected — transport and port auto-configured
             </div>
           )}
         </div>
@@ -134,7 +170,7 @@ function SipAccountForm({ initial, onSave, onCancel }: {
           {[
             { value: 'UDP', icon: Globe,       desc: 'Standard, most compatible' },
             { value: 'TCP', icon: Signal,      desc: 'More reliable than UDP' },
-            { value: 'TLS', icon: ShieldCheck, desc: 'Encrypted (Vonage, SRTP)' },
+            { value: 'TLS', icon: ShieldCheck, desc: 'Encrypted SIP + SRTP' },
           ].map(t => (
             <button
               key={t.value}
@@ -156,7 +192,7 @@ function SipAccountForm({ initial, onSave, onCancel }: {
         {form.transport === 'TLS' && (
           <div className="flex items-start gap-2 px-3 py-2.5 bg-blue-500/10 border border-blue-500/20 rounded-lg text-xs text-blue-300">
             <ShieldCheck className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
-            TLS encrypts SIP signalling. Vonage Edge, Telnyx, and SignalWire use port 5061 with TLS + SRTP. Both are automatically enabled by Voxora.
+            TLS encrypts SIP signalling. Secure SIP providers typically use port 5061 with TLS + SRTP. CallsPsy enables both automatically.
           </div>
         )}
       </div>
@@ -243,6 +279,15 @@ function SipAccountForm({ initial, onSave, onCancel }: {
 
       {/* Actions */}
       <div className="flex gap-3 pt-1">
+        {!initial && (
+          <TestCredsButton
+            sipServer={form.sipServer}
+            username={form.username}
+            password={form.password}
+            transport={form.transport}
+            sipPort={form.sipPort}
+          />
+        )}
         <button
           onClick={() => onSave(form)}
           disabled={!form.name || !form.sipServer || !form.username || (!form.password && !initial)}
@@ -452,8 +497,8 @@ export default function SipAccountsPage() {
       {/* Info banner */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
-          { icon: Globe,       title: 'Any Provider',  desc: 'Vonage Edge, Twilio, Telnyx, BulkVS, VoIP.ms — any SIP provider works' },
-          { icon: ShieldCheck, title: 'TLS + SRTP',    desc: 'SIP-TLS and SRTP media encryption for Vonage Edge and other secure trunks' },
+          { icon: Globe,       title: 'Any Provider',  desc: 'Works with all standard SIP trunk providers — UDP, TCP, or TLS transport' },
+          { icon: ShieldCheck, title: 'TLS + SRTP',    desc: 'SIP-TLS and SRTP media encryption for secure providers. Auto-configured on selection.' },
           { icon: Zap,         title: 'High Volume',   desc: 'Set CPS and concurrency limits to match your provider plan capacity' },
         ].map(b => (
           <div key={b.title} className="flex items-start gap-3 p-3 bg-card border border-border rounded-xl">
@@ -496,10 +541,10 @@ export default function SipAccountsPage() {
           </div>
           <h3 className="font-semibold text-lg mb-2">No SIP accounts yet</h3>
           <p className="text-muted-foreground text-sm mb-2 max-w-sm mx-auto">
-            Add your SIP provider credentials to start making calls. Voxora connects directly via SIP — no third-party telecom API needed.
+            Add your SIP provider credentials to start making calls. CallsPsy connects directly via SIP — no third-party telecom API needed.
           </p>
           <p className="text-xs text-muted-foreground/60 mb-6">
-            You&apos;ll need: server hostname, username, and password from your SIP provider. Works with Vonage Edge, Twilio, Telnyx, BulkVS, and more.
+            You&apos;ll need: server hostname, username, and password from your SIP provider. All standard SIP trunk providers are supported.
           </p>
           <button
             onClick={() => setShowForm(true)}

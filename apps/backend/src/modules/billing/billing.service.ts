@@ -3,56 +3,77 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import Stripe from 'stripe';
 
+// Pricing model: parallel calls only. Paid plans = unlimited calls, contacts, campaigns.
 export const PLAN_DETAILS = {
+  FREE: {
+    name: 'Free',
+    price: 0,
+    maxConcurrent: 2,
+    maxCampaigns: 1,
+    maxContacts: -1,        // unlimited
+    maxAudioFiles: 5,
+    maxSipAccounts: 1,
+    features: ['Unlimited calls through your SIP', 'Unlimited contact lists', '1 SIP account', '1 campaign at a time', '2 parallel calls', 'Basic reports'],
+  },
   TRIAL: {
     name: 'Trial',
     price: 0,
     maxConcurrent: 2,
     maxCampaigns: 1,
-    maxContacts: 1000,
+    maxContacts: -1,
     maxAudioFiles: 5,
     maxSipAccounts: 1,
-    features: ['2 concurrent calls', '1 campaign', '1,000 contacts', '14-day trial'],
+    features: ['Unlimited calls through your SIP', '1 SIP account', '2 parallel calls', '14-day trial'],
   },
   STARTER: {
     name: 'Starter',
     price: 49,
     maxConcurrent: 10,
-    maxCampaigns: 5,
-    maxContacts: 25000,
-    maxAudioFiles: 20,
-    maxSipAccounts: 3,
-    features: ['10 concurrent calls', '5 campaigns', '25K contacts', 'AMD included'],
+    maxCampaigns: -1,       // unlimited
+    maxContacts: -1,        // unlimited
+    maxAudioFiles: 50,
+    maxSipAccounts: 2,
+    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '10 parallel calls', '2 SIP accounts', 'Basic AMD', 'Live monitor'],
   },
   GROWTH: {
     name: 'Growth',
-    price: 149,
-    maxConcurrent: 50,
-    maxCampaigns: 20,
-    maxContacts: 100000,
-    maxAudioFiles: 50,
+    price: 99,
+    maxConcurrent: 30,
+    maxCampaigns: -1,
+    maxContacts: -1,
+    maxAudioFiles: 100,
+    maxSipAccounts: 5,
+    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '30 parallel calls', '5 SIP accounts', 'AMD + voicemail drop', 'Webhooks', 'Priority support'],
+  },
+  SCALE: {
+    name: 'Scale',
+    price: 165,
+    maxConcurrent: 60,
+    maxCampaigns: -1,
+    maxContacts: -1,
+    maxAudioFiles: 200,
     maxSipAccounts: 10,
-    features: ['50 concurrent calls', '20 campaigns', '100K contacts', 'Priority support'],
+    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '60 parallel calls', '10 SIP accounts', 'Press-1 campaigns', 'Voicemail drop', 'Webhooks', 'Advanced AMD', 'Priority support'],
   },
   PRO: {
     name: 'Pro',
-    price: 399,
-    maxConcurrent: 200,
-    maxCampaigns: 100,
-    maxContacts: 500000,
-    maxAudioFiles: 200,
-    maxSipAccounts: 25,
-    features: ['200 concurrent calls', 'Unlimited campaigns', '500K contacts', 'Dedicated support'],
+    price: 249,
+    maxConcurrent: 100,
+    maxCampaigns: -1,
+    maxContacts: -1,
+    maxAudioFiles: -1,
+    maxSipAccounts: -1,     // unlimited
+    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '100 parallel calls', 'Unlimited SIP accounts', 'Call recording', 'Team access', 'SLA support'],
   },
   ENTERPRISE: {
     name: 'Enterprise',
-    price: 0, // Custom
-    maxConcurrent: 1000,
+    price: 0, // Custom pricing
+    maxConcurrent: 250,
     maxCampaigns: -1,
     maxContacts: -1,
     maxAudioFiles: -1,
     maxSipAccounts: -1,
-    features: ['1000+ concurrent calls', 'Unlimited everything', 'SLA', 'Custom integrations'],
+    features: ['250+ parallel calls', 'Dedicated infrastructure', 'White-label dashboard', 'Custom domain', 'Custom SIP routing', 'Compliance review', 'Dedicated support'],
   },
 };
 
@@ -225,6 +246,29 @@ export class BillingService {
       where: { stripeSubId: subscription.id },
       data: { status: 'CANCELLED', cancelledAt: new Date() },
     });
+  }
+
+  async cancelSubscription(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { organization: { include: { subscription: true } } },
+    });
+
+    const sub = user?.organization?.subscription;
+    if (!sub) throw new Error('No active subscription');
+
+    if (this.stripe && sub.stripeSubId) {
+      await this.stripe.subscriptions.update(sub.stripeSubId, {
+        cancel_at_period_end: true,
+      });
+    }
+
+    await this.prisma.subscription.update({
+      where: { id: sub.id },
+      data: { status: 'CANCELLED', cancelledAt: new Date() },
+    });
+
+    return { success: true, message: 'Subscription will end at period end' };
   }
 
   private async handleInvoicePaid(invoice: Stripe.Invoice) {

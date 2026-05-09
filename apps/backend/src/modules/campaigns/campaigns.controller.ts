@@ -1,7 +1,8 @@
 import {
-  Controller, Get, Post, Put, Patch, Delete, Body, Param,
-  UseGuards, Req, Query,
+  Controller, Get, Post, Put, Delete, Body, Param,
+  UseGuards, Req, Query, Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CampaignsService } from './campaigns.service';
@@ -78,5 +79,17 @@ export class CampaignsController {
   @ApiOperation({ summary: 'Stop a campaign' })
   stop(@Req() req, @Param('id') id: string) {
     return this.service.stop(req.user.id, id);
+  }
+
+  @Get(':id/export')
+  @ApiOperation({
+    summary: 'Export campaign call results as CSV',
+    description: 'Downloads a CSV file with all call logs: phone, status, duration, AMD result, hangup cause, timestamps.',
+  })
+  async exportCsv(@Req() req, @Param('id') id: string, @Res() res: Response) {
+    const csv = await this.service.exportCsv(req.user.id, id);
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="campaign-${id}-results.csv"`);
+    res.send(csv);
   }
 }

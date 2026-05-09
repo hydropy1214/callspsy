@@ -39,6 +39,7 @@ volumes:
   freeswitch_log:
   freeswitch_db:
   nginx_ssl:
+  certbot_webroot:        # Let's Encrypt ACME challenge files (nginx serves /.well-known/acme-challenge/)
   coturn_db:
 
 services:
@@ -267,13 +268,12 @@ services:
       FREESWITCH_HOST:             172.20.0.1
       FREESWITCH_ESL_PORT:         ${FREESWITCH_ESL_PORT:-8021}
       FREESWITCH_ESL_PASSWORD:     ${FREESWITCH_ESL_PASSWORD:-ClueCon}
+      FREESWITCH_GATEWAY_DIR:      /var/callspsy/gateways
       PUBLIC_IP:                   ${PUBLIC_IP:-127.0.0.1}
     volumes:
       - uploads_data:/app/uploads
       # Gateway XML configs: backend writes these, FreeSWITCH reads them
       - freeswitch_gateways:/var/callspsy/gateways
-    environment:
-      FREESWITCH_GATEWAY_DIR: /var/callspsy/gateways
     ports:
       - "3001:3001"
     networks:
@@ -337,6 +337,7 @@ services:
       - ./infra/nginx/conf.d:/etc/nginx/conf.d:ro
       - nginx_ssl:/etc/nginx/ssl
       - uploads_data:/app/uploads:ro
+      - certbot_webroot:/var/www/certbot:ro
     networks:
       callspsy_net:
         ipv4_address: 172.20.0.22
@@ -348,4 +349,29 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    logging: *default-logging
+
+  # ──────────────────────────────────────────────────────
+  # Certbot — Let's Encrypt SSL cert management
+  # Run once to obtain cert, then auto-renews every 12h
+  # Cert stored in nginx_ssl volume (/etc/nginx/ssl)
+  # ──────────────────────────────────────────────────────
+  certbot:
+    image: certbot/certbot:latest
+    container_name: callspsy_certbot
+    volumes:
+      - nginx_ssl:/etc/letsencrypt
+      - certbot_webroot:/var/www/certbot
+    entrypoint: >
+      /bin/sh -c "
+        trap exit TERM;
+        while :; do
+          certbot renew --webroot -w /var/www/certbot --quiet
+            --deploy-hook 'cp /etc/letsencrypt/live/${DOMAIN:-callspsy.com}/fullchain.pem /etc/letsencrypt/fullchain.pem &&
+                           cp /etc/letsencrypt/live/${DOMAIN:-callspsy.com}/privkey.pem   /etc/letsencrypt/privkey.pem';
+          sleep 12h & wait $${!};
+        done
+      "
+    networks:
+      callspsy_net:
     logging: *default-logging

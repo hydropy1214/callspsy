@@ -193,4 +193,50 @@ export class CampaignsService {
 
     return { data, total, page, pages: Math.ceil(total / limit) };
   }
+
+  async exportCsv(userId: string, campaignId: string): Promise<string> {
+    await this.findOne(userId, campaignId);
+
+    const logs = await this.prisma.callLog.findMany({
+      where: { campaignId },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        contact: { select: { phone: true, firstName: true, lastName: true, email: true, company: true } },
+      },
+    });
+
+    const headers = [
+      'Phone', 'First Name', 'Last Name', 'Company',
+      'Status', 'Duration (s)', 'AMD Result', 'Hangup Cause',
+      'Started At', 'Answered At', 'Hangup At',
+      'RTP MOS', 'SIP Response', 'FreeSWITCH UUID',
+    ];
+
+    const escape = (v: any): string => {
+      if (v === null || v === undefined) return '';
+      const s = String(v);
+      return s.includes(',') || s.includes('"') || s.includes('\n')
+        ? `"${s.replace(/"/g, '""')}"`
+        : s;
+    };
+
+    const rows = logs.map(log => [
+      log.contact?.phone  ?? log.phone,
+      log.contact?.firstName ?? '',
+      log.contact?.lastName  ?? '',
+      log.contact?.company   ?? '',
+      log.status,
+      log.duration ?? '',
+      log.amdResult ?? '',
+      log.hangupCause ?? '',
+      log.startedAt?.toISOString() ?? '',
+      log.answeredAt?.toISOString() ?? '',
+      log.hangupAt?.toISOString() ?? '',
+      log.rtpMos?.toFixed(2) ?? '',
+      log.sipResponseCode ?? '',
+      log.uuid,
+    ].map(escape).join(','));
+
+    return [headers.join(','), ...rows].join('\r\n');
+  }
 }

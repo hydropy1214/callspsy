@@ -151,6 +151,14 @@ export class CampaignProcessor {
       return;
     }
 
+    // Sync totalContacts to the real contact count at start time (validCount may be stale)
+    if (total !== campaign.totalContacts) {
+      await this.prisma.campaign.update({
+        where: { id: campaignId },
+        data: { totalContacts: total },
+      }).catch(() => {});
+    }
+
     // 5. Dial loop
     const maxConcurrent = campaign.maxConcurrentCalls;
     const cps           = campaign.callsPerSecond > 0 ? campaign.callsPerSecond : 1;
@@ -255,76 +263,84 @@ export class CampaignProcessor {
     const phone = contact.formattedPhone || contact.phone;
     if (!phone) return;
 
-    // Create call log in QUEUED state
-    const callLog = await this.prisma.callLog.create({
-      data: {
-        campaignId: campaign.id,
-        contactId:  contact.id,
-        phone,
-        direction:  'outbound',
-        status:     'QUEUED',
-        // Temp UUID — will be updated when ESL assigns a real one
-        uuid: `pending-${contact.id}-${Date.now()}`,
-      },
-    });
+    const maxAttempts = Math.max(1, campaign.retryAttempts + 1);
+    const retryDelay  = (campaign.retryDelay ?? 300) * 1000;
 
-    try {
-      await this.prisma.callLog.update({
-        where: { id: callLog.id },
-        data: { status: 'DIALING' },
-      });
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const isRetry = attempt > 1;
 
-      // ESL originate — the gateway name IS the SIP account UUID
-      const result = await this.esl.originate({
-        destination:     phone,
-        gatewayId:       campaign.sipAccountId,  // UUID → gateway name in FreeSWITCH
-        callerIdNumber:  campaign.callerIdNumber || campaign.sipAccount.callerIdNumber,
-        callerIdName:    campaign.callerIdName   || campaign.sipAccount.callerIdName,
-        campaignId:      campaign.id,
-        callLogId:       callLog.id,
-        // Audio files — stored at /app/uploads/audio/<uuid>.mp3
-        // FreeSWITCH reads from the same path via shared callspsy_uploads volume
-        audioFile:       campaign.audioFile?.storagePath,
-        voicemailAudio:  campaign.voicemailAudio?.storagePath,
-        amdEnabled:      campaign.amdEnabled,
-        amdAction:       campaign.amdAction,
-        timeout:         60,
-      });
+      if (isRetry) {
+        this.logger.debug(`Retry ${attempt}/${maxAttempts} for ${phone} (delay: ${campaign.retryDelay}s)`);
+        await this.sleep(retryDelay);
 
-      // Update call log with real FreeSWITCH UUID
-      await this.prisma.callLog.update({
-        where: { id: callLog.id },
-        data: { uuid: result.uuid, status: 'RINGING' },
-      });
+        // Check if campaign was stopped during the retry wait
+        if (this.runningCampaigns.get(campaign.id) === false) return;
+      }
 
-      // Update campaign counters
-      await this.prisma.campaign.update({
-        where: { id: campaign.id },
-        data: { processedContacts: { increment: 1 } },
-      });
-
-    } catch (err: any) {
-      // Originate failed — mark as failed immediately
-      const cause = err.message || 'ORIGINATE_FAILED';
-      await this.prisma.callLog.update({
-        where: { id: callLog.id },
+      // Create call log in QUEUED state
+      const callLog = await this.prisma.callLog.create({
         data: {
-          status:      'FAILED',
-          hangupCause: cause,
-          hangupAt:    new Date(),
-          duration:    0,
+          campaignId: campaign.id,
+          contactId:  contact.id,
+          phone,
+          direction:  'outbound',
+          status:     'QUEUED',
+          uuid: `pending-${contact.id}-${Date.now()}`,
         },
       });
 
-      await this.prisma.campaign.update({
-        where: { id: campaign.id },
-        data: {
-          processedContacts: { increment: 1 },
-          failedCalls:       { increment: 1 },
-        },
-      });
+      try {
+        await this.prisma.callLog.update({
+          where: { id: callLog.id },
+          data: { status: 'DIALING' },
+        });
 
-      this.logger.warn(`Originate failed for ${phone} in campaign ${campaign.id}: ${cause}`);
+        const result = await this.esl.originate({
+          destination:     phone,
+          gatewayId:       campaign.sipAccountId,
+          callerIdNumber:  campaign.callerIdNumber || campaign.sipAccount.callerIdNumber,
+          callerIdName:    campaign.callerIdName   || campaign.sipAccount.callerIdName,
+          campaignId:      campaign.id,
+          callLogId:       callLog.id,
+          audioFile:       campaign.audioFile?.storagePath,
+          voicemailAudio:  campaign.voicemailAudio?.storagePath,
+          amdEnabled:      campaign.amdEnabled,
+          amdAction:       campaign.amdAction,
+          timeout:         60,
+        });
+
+        await this.prisma.callLog.update({
+          where: { id: callLog.id },
+          data: { uuid: result.uuid, status: 'RINGING' },
+        });
+
+        await this.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { processedContacts: { increment: 1 } },
+        });
+
+        return; // success — don't retry
+
+      } catch (err: any) {
+        const cause = err.message || 'ORIGINATE_FAILED';
+
+        await this.prisma.callLog.update({
+          where: { id: callLog.id },
+          data: { status: 'FAILED', hangupCause: cause, hangupAt: new Date(), duration: 0 },
+        });
+
+        const isLastAttempt = attempt >= maxAttempts;
+
+        if (isLastAttempt) {
+          await this.prisma.campaign.update({
+            where: { id: campaign.id },
+            data: { processedContacts: { increment: 1 }, failedCalls: { increment: 1 } },
+          });
+          this.logger.warn(`Call FAILED (${attempt}/${maxAttempts}) for ${phone}: ${cause}`);
+        } else {
+          this.logger.debug(`Call failed (attempt ${attempt}/${maxAttempts}), will retry: ${cause}`);
+        }
+      }
     }
   }
 

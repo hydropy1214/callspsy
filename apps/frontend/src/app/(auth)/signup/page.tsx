@@ -2,11 +2,11 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Eye, EyeOff, Loader2, CheckCircle2 } from 'lucide-react'
+import { Eye, EyeOff, Loader2, CheckCircle2, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/store/auth.store'
 import { api } from '@/lib/api'
@@ -21,17 +21,28 @@ const schema = z.object({
 
 type FormData = z.infer<typeof schema>
 
+const PLAN_LABELS: Record<string, string> = {
+  free: 'Free',
+  starter: 'Starter — $49/mo',
+  growth: 'Growth — $99/mo',
+  scale: 'Scale — $165/mo',
+  pro: 'Pro — $249/mo',
+  enterprise: 'Enterprise',
+}
+
 const PERKS = [
-  '14-day free trial, no credit card',
-  'Direct SIP protocol, any provider',
+  'Unlimited calls through your SIP',
+  'Unlimited contacts & lists',
   'Real-time AMD detection',
-  'Unlimited contacts on Pro',
+  'No per-call charges from us',
 ]
 
 export default function SignupPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const plan = searchParams.get('plan') ?? 'free'
   const setAuth = useAuthStore(s => s.setAuth)
 
   const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
@@ -43,8 +54,13 @@ export default function SignupPage() {
     try {
       const res = await api.post('/auth/register', data)
       setAuth(res.data.accessToken, res.data.refreshToken, res.data.user)
-      toast.success('Account created! Welcome to Voxora.')
-      router.push('/dashboard')
+      toast.success('Account created! Welcome to CallsPsy.')
+      // Redirect to billing for paid plans so they can subscribe right away
+      if (plan && plan !== 'free') {
+        router.push('/billing')
+      } else {
+        router.push('/dashboard')
+      }
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Registration failed')
     } finally {
@@ -56,7 +72,14 @@ export default function SignupPage() {
     <div className="space-y-6">
       <div className="space-y-2">
         <h2 className="text-2xl font-bold">Create your account</h2>
-        <p className="text-muted-foreground">Start your 14-day free trial</p>
+        {plan && plan !== 'free' ? (
+          <div className="flex items-center gap-2 text-sm text-brand-400">
+            <Sparkles className="h-4 w-4" />
+            <span>Selected plan: <strong>{PLAN_LABELS[plan] ?? plan}</strong></span>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">Start free — no credit card required</p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
