@@ -1,5 +1,5 @@
 import {
-  Injectable, NotFoundException, Logger, OnModuleInit,
+  Injectable, NotFoundException, Logger, OnModuleInit, ForbiddenException,
 } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -48,6 +48,26 @@ export class SipAccountsService implements OnModuleInit {
   }
 
   async create(userId: string, dto: CreateSipAccountDto) {
+    // ── Plan limit enforcement ──────────────────────────────────────────────
+    const sub = await this.getUserSubscription(userId);
+    if (sub && sub.maxSipAccounts > 0) {
+      const currentCount = await this.prisma.sipAccount.count({
+        where: { userId, active: true },
+      });
+      if (currentCount >= sub.maxSipAccounts) {
+        throw new ForbiddenException(
+          `Your plan allows a maximum of ${sub.maxSipAccounts} SIP account${sub.maxSipAccounts === 1 ? '' : 's'}. ` +
+          `Upgrade your plan to add more.`,
+        );
+      }
+    }
+
+    // Cap maxConcurrentCalls to subscription limit
+    let maxConcurrent = dto.maxConcurrentCalls ?? 10;
+    if (sub && sub.maxConcurrentCalls > 0 && maxConcurrent > sub.maxConcurrentCalls) {
+      maxConcurrent = sub.maxConcurrentCalls;
+    }
+
     // Encrypt password with AES-256 (reversible, needed for SIP REGISTER)
     const passwordHash = this.crypto.encrypt(dto.password);
 
@@ -65,7 +85,7 @@ export class SipAccountsService implements OnModuleInit {
         fromDomain:        dto.fromDomain,
         callerIdName:      dto.callerIdName,
         callerIdNumber:    dto.callerIdNumber,
-        maxConcurrentCalls: dto.maxConcurrentCalls ?? 10,
+        maxConcurrentCalls: maxConcurrent,
         callsPerSecond:    dto.callsPerSecond    ?? 1.0,
       },
     });
@@ -290,5 +310,14 @@ export class SipAccountsService implements OnModuleInit {
     const account = await this.prisma.sipAccount.findFirst({ where: { id, userId } });
     if (!account) throw new NotFoundException('SIP account not found');
     return account;
+  }
+
+  /** Get the user's active subscription limits. Returns null if no subscription found. */
+  private async getUserSubscription(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { organization: { include: { subscription: true } } },
+    });
+    return user?.organization?.subscription ?? null;
   }
 }

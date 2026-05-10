@@ -295,8 +295,8 @@ model Campaign {
   contactListId     String
   contactList       ContactList @relation(fields: [contactListId], references: [id])
 
-  audioFileId       String
-  audioFile         AudioFile  @relation("MainAudio", fields: [audioFileId], references: [id])
+  audioFileId       String?
+  audioFile         AudioFile? @relation("MainAudio", fields: [audioFileId], references: [id])
 
   voicemailAudioId  String?
   voicemailAudio    AudioFile? @relation("VoicemailAudio", fields: [voicemailAudioId], references: [id])
@@ -381,6 +381,11 @@ model CallLog {
   status          CallStatus
   hangupCause     String?
   amdResult       AmdResult?
+  amdConfidence   Float?    // 0–1 confidence score from AMD engine
+
+  voicemailDropStatus VoicemailDropStatus? // Was voicemail dropped?
+  callerIdUsed    String?   // Actual caller ID sent with the call
+  sipLineName     String?   // Human-readable SIP account name used
 
   startedAt       DateTime  @default(now())
   answeredAt      DateTime?
@@ -426,6 +431,14 @@ enum AmdResult {
   MACHINE
   FAX
   NOTSURE
+  SILENCE
+}
+
+enum VoicemailDropStatus {
+  DROPPED
+  NOT_DROPPED
+  NOT_APPLICABLE
+  FAILED
 }
 
 // ─────────────────────────────────────────

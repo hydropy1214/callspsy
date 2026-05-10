@@ -1,5 +1,5 @@
 import {
-  Controller, Get, Post, Put, Delete, Body, Param,
+  Controller, Get, Post, Put, Patch, Delete, Body, Param,
   UseGuards, Req, Query, Res,
 } from '@nestjs/common';
 import { Response } from 'express';
@@ -23,9 +23,14 @@ export class CampaignsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List campaigns' })
-  findAll(@Req() req, @Query('page') page = 1, @Query('limit') limit = 20) {
-    return this.service.findAll(req.user.id, +page, +limit);
+  @ApiOperation({ summary: 'List campaigns (paginated)' })
+  findAll(
+    @Req() req,
+    @Query('page') page = 1,
+    @Query('limit') limit = 20,
+  ) {
+    const limitSafe = Math.min(+limit, 100);
+    return this.service.findAll(req.user.id, +page, limitSafe);
   }
 
   @Get(':id')
@@ -35,15 +40,16 @@ export class CampaignsController {
   }
 
   @Get(':id/stats')
-  @ApiOperation({ summary: 'Get campaign stats' })
+  @ApiOperation({ summary: 'Get campaign stats and recent calls' })
   getStats(@Req() req, @Param('id') id: string) {
     return this.service.getStats(req.user.id, id);
   }
 
   @Get(':id/live-calls')
-  @ApiOperation({ summary: 'Get live calls for a campaign' })
-  getLiveCalls(@Param('id') id: string) {
-    return this.service.getLiveCalls(id);
+  @ApiOperation({ summary: 'Get active live calls for a campaign (ownership-checked)' })
+  getLiveCalls(@Req() req, @Param('id') id: string) {
+    // Pass userId so the service verifies ownership before returning live call data
+    return this.service.getLiveCallsAuthed(req.user.id, id);
   }
 
   @Get(':id/call-logs')
@@ -54,13 +60,21 @@ export class CampaignsController {
     @Query('page') page = 1,
     @Query('limit') limit = 50,
   ) {
-    return this.service.getCallLogs(req.user.id, id, +page, +limit);
+    const limitSafe = Math.min(+limit, 200);
+    return this.service.getCallLogs(req.user.id, id, +page, limitSafe);
   }
 
   @Put(':id')
-  @ApiOperation({ summary: 'Update a campaign' })
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update a campaign (supports PUT and PATCH)' })
   update(@Req() req, @Param('id') id: string, @Body() dto: UpdateCampaignDto) {
     return this.service.update(req.user.id, id, dto);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a campaign (only DRAFT or CANCELLED campaigns)' })
+  remove(@Req() req, @Param('id') id: string) {
+    return this.service.remove(req.user.id, id);
   }
 
   @Post(':id/start')
@@ -70,9 +84,15 @@ export class CampaignsController {
   }
 
   @Post(':id/pause')
-  @ApiOperation({ summary: 'Pause a campaign' })
+  @ApiOperation({ summary: 'Pause a running campaign' })
   pause(@Req() req, @Param('id') id: string) {
     return this.service.pause(req.user.id, id);
+  }
+
+  @Post(':id/resume')
+  @ApiOperation({ summary: 'Resume a paused campaign' })
+  resume(@Req() req, @Param('id') id: string) {
+    return this.service.resume(req.user.id, id);
   }
 
   @Post(':id/stop')
@@ -82,10 +102,7 @@ export class CampaignsController {
   }
 
   @Get(':id/export')
-  @ApiOperation({
-    summary: 'Export campaign call results as CSV',
-    description: 'Downloads a CSV file with all call logs: phone, status, duration, AMD result, hangup cause, timestamps.',
-  })
+  @ApiOperation({ summary: 'Export campaign call results as CSV' })
   async exportCsv(@Req() req, @Param('id') id: string, @Res() res: Response) {
     const csv = await this.service.exportCsv(req.user.id, id);
     res.setHeader('Content-Type', 'text/csv');

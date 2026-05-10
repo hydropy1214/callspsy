@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Play, Pause, Square, MoreVertical, Megaphone, Search, Filter } from 'lucide-react'
+import { Plus, Play, Pause, Square, Megaphone, Search, Crown, ArrowUpRight, Zap } from 'lucide-react'
 import { api } from '@/lib/api'
 import { toast } from 'sonner'
 import { formatNumber, getStatusColor, timeAgo } from '@/lib/utils'
@@ -19,6 +19,11 @@ export default function CampaignsPage() {
     queryKey: ['campaigns'],
     queryFn: () => api.get('/campaigns').then(r => r.data),
     refetchInterval: 10000,
+  })
+
+  const { data: subscription } = useQuery({
+    queryKey: ['billing', 'subscription'],
+    queryFn: () => api.get('/billing/subscription').then(r => r.data).catch(() => null),
   })
 
   const startMutation = useMutation({
@@ -44,6 +49,11 @@ export default function CampaignsPage() {
     c.name.toLowerCase().includes(search.toLowerCase()),
   )
 
+  const planMaxCampaigns = subscription?.planDetails?.maxCampaigns ?? subscription?.maxCampaigns ?? null
+  const planMaxConcurrent = subscription?.maxConcurrentCalls ?? subscription?.planDetails?.maxConcurrent ?? null
+  const activeCampaigns = campaigns.filter((c: any) => !['COMPLETED', 'CANCELLED'].includes(c.status))
+  const atCampaignLimit = planMaxCampaigns !== null && planMaxCampaigns > 0 && activeCampaigns.length >= planMaxCampaigns
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -51,13 +61,43 @@ export default function CampaignsPage() {
           <h1 className="text-2xl font-bold">Campaigns</h1>
           <p className="text-muted-foreground text-sm mt-0.5">Manage your voice broadcast campaigns</p>
         </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-4 py-2 gradient-brand rounded-lg text-white text-sm font-medium hover:opacity-90 transition-opacity"
-        >
-          <Plus className="h-4 w-4" /> New Campaign
-        </button>
+        {atCampaignLimit ? (
+          <Link href="/billing"
+            className="flex items-center gap-2 px-4 py-2 border border-yellow-500/30 text-yellow-400 rounded-lg text-sm font-medium hover:bg-yellow-500/10 transition-all"
+          >
+            <Crown className="h-4 w-4" /> Upgrade for more campaigns <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
+        ) : (
+          <button
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-2 px-4 py-2 gradient-brand rounded-lg text-white text-sm font-medium hover:opacity-90 transition-opacity"
+          >
+            <Plus className="h-4 w-4" /> New Campaign
+          </button>
+        )}
       </div>
+
+      {/* Plan stats strip */}
+      {(planMaxConcurrent || planMaxCampaigns) && (
+        <div className="flex flex-wrap gap-3">
+          {planMaxConcurrent && (
+            <div className="flex items-center gap-2 px-3 py-2 bg-card border border-border rounded-lg text-xs">
+              <Zap className="h-3.5 w-3.5 text-brand-400" />
+              <span className="text-muted-foreground">Max concurrent calls:</span>
+              <span className="font-semibold">{planMaxConcurrent}</span>
+            </div>
+          )}
+          {planMaxCampaigns !== null && planMaxCampaigns > 0 && (
+            <div className={cn('flex items-center gap-2 px-3 py-2 border rounded-lg text-xs',
+              atCampaignLimit ? 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400' : 'bg-card border-border',
+            )}>
+              <Megaphone className="h-3.5 w-3.5" />
+              <span className="text-muted-foreground">Active campaigns:</span>
+              <span className="font-semibold">{activeCampaigns.length} / {planMaxCampaigns}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex items-center gap-3">

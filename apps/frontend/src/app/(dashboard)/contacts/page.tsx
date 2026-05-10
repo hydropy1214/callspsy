@@ -5,13 +5,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Plus, Upload, Users, Search, Trash2, X, Phone, User,
   Mail, FileText, Download, CheckCircle2, AlertCircle,
-  ChevronLeft, ChevronRight, Info, HelpCircle,
+  ChevronLeft, ChevronRight, Info, Crown, ArrowUpRight,
 } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
 import { api } from '@/lib/api'
 import { toast } from 'sonner'
 import { formatNumber, timeAgo } from '@/lib/utils'
 import { cn } from '@/lib/utils'
+import Link from 'next/link'
 
 // ── CSV template download ────────────────────────────────────────
 function downloadTemplate() {
@@ -243,6 +244,15 @@ export default function ContactsPage() {
     }),
   })
 
+  const { data: subscription } = useQuery({
+    queryKey: ['billing', 'subscription'],
+    queryFn: () => api.get('/billing/subscription').then(r => r.data).catch(() => null),
+  })
+
+  const planMaxContacts = subscription?.maxContacts ?? subscription?.planDetails?.maxContacts ?? null
+  const totalContacts = (lists as any[]).reduce((sum: number, l: any) => sum + (l.totalCount ?? 0), 0)
+  const atContactLimit = planMaxContacts !== null && planMaxContacts > 0 && totalContacts >= planMaxContacts
+
   const { data: contacts, isLoading: loadingContacts } = useQuery({
     queryKey: ['contacts', selectedList, search, page],
     queryFn: () => selectedList
@@ -300,6 +310,27 @@ export default function ContactsPage() {
           <Plus className="h-4 w-4" /> New List
         </button>
       </div>
+
+      {/* Contact limit indicator for FREE/TRIAL plans */}
+      {planMaxContacts !== null && planMaxContacts > 0 && (
+        <div className={cn(
+          'flex items-center justify-between px-4 py-2.5 rounded-xl border text-sm',
+          atContactLimit
+            ? 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
+            : 'bg-card border-border text-muted-foreground',
+        )}>
+          <span className="flex items-center gap-2">
+            <Users className="h-4 w-4" />
+            {totalContacts.toLocaleString()} / {planMaxContacts} contacts used
+            {atContactLimit && ' — contact limit reached'}
+          </span>
+          {atContactLimit && (
+            <Link href="/billing" className="flex items-center gap-1 text-xs font-medium hover:underline">
+              <Crown className="h-3 w-3" /> Upgrade <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* ── Lists sidebar ─────────────────────────────── */}
@@ -608,7 +639,7 @@ export default function ContactsPage() {
 
               {/* Hint */}
               <div className="flex items-start gap-2 px-3 py-2.5 bg-muted/30 border border-border rounded-xl text-xs text-muted-foreground">
-                <HelpCircle className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 text-brand-400" />
+                <Info className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 text-brand-400" />
                 <span>
                   <strong className="text-foreground">Tip:</strong> Click a contact row to expand details.
                   Numbers marked <span className="text-red-400 font-semibold">Invalid</span> will be skipped in campaigns — they can still be dialed manually.

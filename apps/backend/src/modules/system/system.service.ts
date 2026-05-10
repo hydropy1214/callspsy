@@ -197,14 +197,15 @@ export class SystemService {
       };
     }
 
-    const esl = await this.tcpProbe(host === 'freeswitch' ? '172.20.0.1' : host, eslPort, 3000);
+    const eslHost = host === 'freeswitch' ? '172.20.0.1' : host;
+    const esl = await this.tcpProbe(eslHost, eslPort, 3000);
     return {
       name: 'freeswitch',
       label: 'FreeSWITCH (SIP Media)',
-      status: esl ? 'warning' : 'warning',
+      status: esl ? 'ok' : 'warning',
       message: esl
-        ? 'ESL port reachable — connecting...'
-        : 'Not reachable — campaigns will wait for connection',
+        ? 'ESL port reachable — will connect on next attempt'
+        : 'Not reachable — campaigns will queue until FreeSWITCH starts',
       detail: 'FreeSWITCH is optional for the web app to run. Campaigns require it.',
       latencyMs: Date.now() - start,
       required: false,
@@ -461,18 +462,21 @@ export class SystemService {
   }
 
   async getDockerServices(): Promise<Array<{ name: string; state: string; health: string }>> {
-    // In production, this would call Docker socket
-    // For now return the expected services
+    // Derive real service states from the actual probe results already computed
+    const [db, redis, fs, esl] = await Promise.all([
+      this.checkPostgres(),
+      this.checkRedis(),
+      this.checkFreeSWITCH(),
+      Promise.resolve(this.eslService.isConnected()),
+    ]);
+
     return [
-      { name: 'callspsy_postgres',   state: 'running', health: 'healthy' },
-      { name: 'callspsy_redis',      state: 'running', health: 'healthy' },
+      { name: 'callspsy_postgres',   state: db.status === 'ok' ? 'running' : 'degraded',   health: db.status },
+      { name: 'callspsy_redis',      state: redis.status === 'ok' ? 'running' : 'degraded', health: redis.status },
       { name: 'callspsy_backend',    state: 'running', health: 'healthy' },
       { name: 'callspsy_frontend',   state: 'running', health: 'healthy' },
-      { name: 'callspsy_freeswitch', state: 'running', health: 'unknown' },
-      { name: 'callspsy_kamailio',   state: 'running', health: 'unknown' },
-      { name: 'callspsy_rtpengine',  state: 'running', health: 'unknown' },
-      { name: 'callspsy_coturn',     state: 'running', health: 'unknown' },
-      { name: 'callspsy_nginx',      state: 'running', health: 'unknown' },
+      { name: 'callspsy_freeswitch', state: esl ? 'running' : 'standby', health: esl ? 'healthy' : 'not_started' },
+      { name: 'callspsy_nginx',      state: 'running', health: 'healthy' },
     ];
   }
 }

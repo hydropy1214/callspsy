@@ -707,7 +707,12 @@ start_application() {
   log "Frontend: http://localhost:3000"
 
   info "Starting Nginx reverse proxy..."
-  docker compose up -d nginx 2>/dev/null || warn "Nginx failed (SSL certs missing — OK for HTTP mode)"
+  # HTTPS requires TLS files on the nginx_ssl Docker volume (not a host bind mount).
+  if [[ -f "${SCRIPT_DIR}/scripts/ssl-bootstrap-selfsigned.sh" ]]; then
+    info "Ensuring TLS placeholder on nginx_ssl volume (replace with: bash scripts/ssl-certbot-webroot.sh)"
+    bash "${SCRIPT_DIR}/scripts/ssl-bootstrap-selfsigned.sh" || warn "SSL bootstrap failed — fix with: bash scripts/ssl-bootstrap-selfsigned.sh"
+  fi
+  docker compose up -d nginx 2>/dev/null || warn "Nginx failed — check: docker compose logs nginx"
 }
 
 # ──────────────────────────────────────────────────────────

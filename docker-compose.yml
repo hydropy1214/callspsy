@@ -262,7 +262,7 @@ services:
     env_file: .env
     environment:
       NODE_ENV:                    production
-      DATABASE_URL:                ${DATABASE_URL}
+      DATABASE_URL:                postgresql://${DB_USER:-callspsy}:${DB_PASSWORD:-callspsy_dev_pass}@172.20.0.10:5432/${DB_NAME:-callspsy_db}?schema=public
       REDIS_HOST:                  172.20.0.11
       REDIS_PORT:                  6379
       FREESWITCH_HOST:             172.20.0.1
@@ -272,8 +272,8 @@ services:
       PUBLIC_IP:                   ${PUBLIC_IP:-127.0.0.1}
     volumes:
       - uploads_data:/app/uploads
-      # Gateway XML configs: backend writes these, FreeSWITCH reads them
-      - freeswitch_gateways:/var/callspsy/gateways
+      # Gateway XML configs: bind mount so host mock-esl-server can watch them
+      - /var/callspsy/gateways:/var/callspsy/gateways
     ports:
       - "3001:3001"
     networks:
@@ -286,7 +286,7 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *healthcheck-base
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health 2>/dev/null | grep -q ok || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health 2>/dev/null | grep -q ok || exit 1"]
       start_period: 60s
     logging: *default-logging
 
@@ -317,7 +317,8 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *healthcheck-base
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 2>/dev/null | grep -q html || exit 1"]
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3000',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))\""]
+      start_period: 30s
     logging: *default-logging
 
   # ──────────────────────────────────────────────────────

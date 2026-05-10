@@ -278,14 +278,20 @@ export class CampaignProcessor {
       }
 
       // Create call log in QUEUED state
+      const effectiveCallerId = campaign.callerIdNumber || campaign.sipAccount?.callerIdNumber;
+      const effectiveSipName  = campaign.sipAccount?.name ?? campaign.sipAccountId;
+
       const callLog = await this.prisma.callLog.create({
         data: {
-          campaignId: campaign.id,
-          contactId:  contact.id,
+          campaignId:   campaign.id,
+          contactId:    contact.id,
           phone,
-          direction:  'outbound',
-          status:     'QUEUED',
-          uuid: `pending-${contact.id}-${Date.now()}`,
+          direction:    'outbound',
+          status:       'QUEUED',
+          uuid:         `pending-${contact.id}-${Date.now()}`,
+          callerIdUsed: effectiveCallerId ?? null,
+          sipLineName:  effectiveSipName,
+          voicemailDropStatus: campaign.voicemailAudioId ? null : 'NOT_APPLICABLE',
         },
       });
 

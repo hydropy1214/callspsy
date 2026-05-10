@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { parse as csvParse } from 'csv-parse/sync';
 import { parsePhoneNumber, isValidPhoneNumber } from 'libphonenumber-js';
@@ -6,6 +6,15 @@ import { parsePhoneNumber, isValidPhoneNumber } from 'libphonenumber-js';
 @Injectable()
 export class ContactsService {
   constructor(private prisma: PrismaService) {}
+
+  /** Get the user's active subscription limits. */
+  private async getUserSubscription(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { organization: { include: { subscription: true } } },
+    });
+    return user?.organization?.subscription ?? null;
+  }
 
   async createList(userId: string, name: string, description?: string) {
     return this.prisma.contactList.create({
@@ -34,6 +43,20 @@ export class ContactsService {
 
   async importContacts(userId: string, listId: string, fileBuffer: Buffer, filename: string) {
     await this.getList(userId, listId);
+
+    // ── Plan limit: enforce contact cap for FREE/TRIAL plans ───────────────
+    const sub = await this.getUserSubscription(userId);
+    if (sub && sub.maxContacts > 0) {
+      const totalExisting = await this.prisma.contact.count({
+        where: { list: { userId } },
+      });
+      if (totalExisting >= sub.maxContacts) {
+        throw new ForbiddenException(
+          `Your plan allows a maximum of ${sub.maxContacts} contact${sub.maxContacts === 1 ? '' : 's'} across all lists. ` +
+          `Upgrade your plan to import more contacts.`,
+        );
+      }
+    }
 
     let records: any[];
     try {
@@ -93,22 +116,43 @@ export class ContactsService {
       });
     }
 
+    // Trim to remaining plan capacity if applicable
+    let contactsToInsert = contacts;
+    if (sub && sub.maxContacts > 0) {
+      const existingCount = await this.prisma.contact.count({ where: { list: { userId } } });
+      const remaining = sub.maxContacts - existingCount;
+      if (remaining <= 0) {
+        throw new ForbiddenException(
+          `Contact limit reached (${sub.maxContacts}). Upgrade your plan to import more.`,
+        );
+      }
+      if (contacts.length > remaining) {
+        contactsToInsert = contacts.slice(0, remaining);
+      }
+    }
+
     // Batch insert
     const BATCH_SIZE = 1000;
     let inserted = 0;
-    for (let i = 0; i < contacts.length; i += BATCH_SIZE) {
-      const batch = contacts.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < contactsToInsert.length; i += BATCH_SIZE) {
+      const batch = contactsToInsert.slice(i, i + BATCH_SIZE);
       await this.prisma.contact.createMany({ data: batch, skipDuplicates: false });
       inserted += batch.length;
     }
 
-    const validCount = contacts.filter(c => c.isValid && !c.isDuplicate).length;
+    const validCount = contactsToInsert.filter(c => c.isValid && !c.isDuplicate).length;
     await this.prisma.contactList.update({
       where: { id: listId },
-      data: { totalCount: contacts.length, validCount },
+      data: { totalCount: contactsToInsert.length, validCount },
     });
 
-    return { total: contacts.length, valid: validCount, duplicates: contacts.filter(c => c.isDuplicate).length };
+    return {
+      total: contactsToInsert.length,
+      valid: validCount,
+      duplicates: contactsToInsert.filter(c => c.isDuplicate).length,
+      truncated: contactsToInsert.length < contacts.length,
+      originalTotal: contacts.length,
+    };
   }
 
   async getContacts(userId: string, listId: string, page = 1, limit = 50, search?: string) {

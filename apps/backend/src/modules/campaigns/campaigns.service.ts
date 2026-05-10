@@ -1,6 +1,6 @@
 import {
   Injectable, NotFoundException, BadRequestException,
-  ConflictException, Logger,
+  ConflictException, ForbiddenException, Logger,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
@@ -20,36 +20,58 @@ export class CampaignsService {
   ) {}
 
   async create(userId: string, dto: CreateCampaignDto) {
+    // ── Plan limit enforcement ──────────────────────────────────────────────
+    const sub = await this.getUserSubscription(userId);
+    if (sub && sub.maxCampaigns > 0) {
+      const activeCampaigns = await this.prisma.campaign.count({
+        where: { userId, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+      });
+      if (activeCampaigns >= sub.maxCampaigns) {
+        throw new ForbiddenException(
+          `Your plan allows a maximum of ${sub.maxCampaigns} active campaign${sub.maxCampaigns === 1 ? '' : 's'}. ` +
+          `Upgrade your plan to run more campaigns simultaneously.`,
+        );
+      }
+    }
+
+    // Cap maxConcurrentCalls to subscription limit
+    let requestedConcurrent = dto.maxConcurrentCalls ?? 5;
+    if (sub && sub.maxConcurrentCalls > 0) {
+      requestedConcurrent = Math.min(requestedConcurrent, sub.maxConcurrentCalls);
+    }
+
     // Verify all related resources belong to the user
     const [sipAccount, contactList, audioFile] = await Promise.all([
       this.prisma.sipAccount.findFirst({ where: { id: dto.sipAccountId, userId } }),
       this.prisma.contactList.findFirst({ where: { id: dto.contactListId, userId } }),
-      this.prisma.audioFile.findFirst({ where: { id: dto.audioFileId, userId } }),
+      dto.audioFileId
+        ? this.prisma.audioFile.findFirst({ where: { id: dto.audioFileId, userId } })
+        : Promise.resolve(null),
     ]);
 
     if (!sipAccount) throw new NotFoundException('SIP account not found');
     if (!contactList) throw new NotFoundException('Contact list not found');
-    if (!audioFile) throw new NotFoundException('Audio file not found');
+    if (dto.audioFileId && !audioFile) throw new NotFoundException('Audio file not found');
 
     return this.prisma.campaign.create({
       data: {
-        userId,
+        user: { connect: { id: userId } },
         name: dto.name,
-        description: dto.description,
+        ...(dto.description !== undefined && { description: dto.description }),
         type: (dto.type ?? 'BROADCAST') as any,
-        sipAccountId: dto.sipAccountId,
-        contactListId: dto.contactListId,
-        audioFileId: dto.audioFileId,
-        voicemailAudioId: dto.voicemailAudioId,
-        maxConcurrentCalls: dto.maxConcurrentCalls ?? 5,
+        sipAccount: { connect: { id: dto.sipAccountId } },
+        contactList: { connect: { id: dto.contactListId } },
+        ...(dto.audioFileId && { audioFile: { connect: { id: dto.audioFileId } } }),
+        ...(dto.voicemailAudioId && { voicemailAudio: { connect: { id: dto.voicemailAudioId } } }),
+        maxConcurrentCalls: requestedConcurrent,
         callsPerSecond: dto.callsPerSecond ?? 1.0,
         retryAttempts: dto.retryAttempts ?? 0,
         retryDelay: dto.retryDelay ?? 300,
         amdEnabled: dto.amdEnabled ?? true,
         amdAction: (dto.amdAction ?? 'PLAY_ON_HUMAN') as any,
-        callerIdNumber: dto.callerIdNumber,
-        callerIdName: dto.callerIdName,
-        scheduledAt: dto.scheduledAt,
+        ...(dto.callerIdNumber && { callerIdNumber: dto.callerIdNumber }),
+        ...(dto.callerIdName && { callerIdName: dto.callerIdName }),
+        ...(dto.scheduledAt && { scheduledAt: dto.scheduledAt }),
         totalContacts: contactList.validCount,
       },
       include: { sipAccount: true, contactList: true, audioFile: true },
@@ -99,6 +121,16 @@ export class CampaignsService {
 
     if (!['DRAFT', 'PAUSED', 'SCHEDULED'].includes(campaign.status)) {
       throw new ConflictException(`Campaign cannot be started from status: ${campaign.status}`);
+    }
+
+    // ── Cap concurrency to subscription limit at start time ────────────────
+    const sub = await this.getUserSubscription(userId);
+    if (sub && sub.maxConcurrentCalls > 0 && campaign.maxConcurrentCalls > sub.maxConcurrentCalls) {
+      await this.prisma.campaign.update({
+        where: { id },
+        data: { maxConcurrentCalls: sub.maxConcurrentCalls },
+      });
+      this.logger.log(`Campaign ${id} maxConcurrentCalls capped to ${sub.maxConcurrentCalls} (plan limit)`);
     }
 
     await this.prisma.campaign.update({
@@ -170,11 +202,44 @@ export class CampaignsService {
     };
   }
 
+  /** Ownership-checked live calls (used from controller) */
+  async getLiveCallsAuthed(userId: string, campaignId: string) {
+    await this.findOne(userId, campaignId); // throws if not found/not owner
+    return this.getLiveCalls(campaignId);
+  }
+
   async getLiveCalls(campaignId: string) {
     return this.prisma.callLog.findMany({
       where: { campaignId, status: { in: ['DIALING', 'RINGING', 'ANSWERED'] } },
       include: { contact: { select: { phone: true, firstName: true, lastName: true } } },
     });
+  }
+
+  /** Delete a campaign (only DRAFT or CANCELLED) */
+  async remove(userId: string, id: string) {
+    const campaign = await this.findOne(userId, id);
+    if (!['DRAFT', 'CANCELLED', 'COMPLETED'].includes(campaign.status)) {
+      throw new ConflictException(
+        `Cannot delete a ${campaign.status} campaign. Stop it first.`,
+      );
+    }
+    await this.prisma.campaign.delete({ where: { id } });
+    return { success: true };
+  }
+
+  /** Resume a paused campaign */
+  async resume(userId: string, id: string) {
+    const campaign = await this.findOne(userId, id);
+    if (campaign.status !== 'PAUSED') {
+      throw new ConflictException('Campaign is not paused');
+    }
+    await this.prisma.campaign.update({
+      where: { id },
+      data: { status: 'RUNNING', pausedAt: null },
+    });
+    await this.campaignQueue.add('resume', { campaignId: id }, { priority: 1 });
+    this.eventEmitter.emit('campaign.resumed', { campaignId: id });
+    return { success: true, status: 'RUNNING' };
   }
 
   async getCallLogs(userId: string, campaignId: string, page = 1, limit = 50) {
@@ -192,6 +257,15 @@ export class CampaignsService {
     ]);
 
     return { data, total, page, pages: Math.ceil(total / limit) };
+  }
+
+  /** Get the user's active subscription limits. Returns null if not found. */
+  private async getUserSubscription(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { organization: { include: { subscription: true } } },
+    });
+    return user?.organization?.subscription ?? null;
   }
 
   async exportCsv(userId: string, campaignId: string): Promise<string> {

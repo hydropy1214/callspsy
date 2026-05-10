@@ -3,77 +3,145 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import Stripe from 'stripe';
 
-// Pricing model: parallel calls only. Paid plans = unlimited calls, contacts, campaigns.
+// Pricing model: parallel calls / concurrency only.
+// Paid plans include unlimited contacts, campaigns, and calls through the user's own SIP.
 export const PLAN_DETAILS = {
   FREE: {
-    name: 'Free',
+    name: 'Free Trial',
     price: 0,
+    period: '3 days',
     maxConcurrent: 2,
     maxCampaigns: 1,
-    maxContacts: -1,        // unlimited
+    maxContacts: 10,
     maxAudioFiles: 5,
     maxSipAccounts: 1,
-    features: ['Unlimited calls through your SIP', 'Unlimited contact lists', '1 SIP account', '1 campaign at a time', '2 parallel calls', 'Basic reports'],
+    features: [
+      '1 SIP account',
+      '2 concurrent calls',
+      'Up to 10 contacts',
+      'CSV upload',
+      'Audio upload',
+      'Live campaign monitor',
+      'Basic reports',
+    ],
   },
   TRIAL: {
-    name: 'Trial',
+    name: 'Free Trial',
     price: 0,
+    period: '3 days',
     maxConcurrent: 2,
     maxCampaigns: 1,
-    maxContacts: -1,
+    maxContacts: 10,
     maxAudioFiles: 5,
     maxSipAccounts: 1,
-    features: ['Unlimited calls through your SIP', '1 SIP account', '2 parallel calls', '14-day trial'],
+    features: [
+      '1 SIP account',
+      '2 concurrent calls',
+      'Up to 10 contacts',
+      'CSV upload',
+      'Audio upload',
+      'Live campaign monitor',
+      'Basic reports',
+    ],
   },
   STARTER: {
     name: 'Starter',
     price: 49,
+    period: '15 days',
     maxConcurrent: 10,
-    maxCampaigns: -1,       // unlimited
-    maxContacts: -1,        // unlimited
-    maxAudioFiles: 50,
-    maxSipAccounts: 2,
-    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '10 parallel calls', '2 SIP accounts', 'Basic AMD', 'Live monitor'],
-  },
-  GROWTH: {
-    name: 'Growth',
-    price: 99,
-    maxConcurrent: 30,
     maxCampaigns: -1,
     maxContacts: -1,
     maxAudioFiles: 100,
     maxSipAccounts: 5,
-    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '30 parallel calls', '5 SIP accounts', 'AMD + voicemail drop', 'Webhooks', 'Priority support'],
+    features: [
+      '5 SIP accounts',
+      '10 concurrent calls',
+      'Unlimited contacts',
+      'Unlimited campaigns',
+      'Answering machine detection',
+      'Voicemail drop',
+      'Campaign reports + CSV export',
+      'Webhooks',
+    ],
   },
-  SCALE: {
-    name: 'Scale',
-    price: 165,
-    maxConcurrent: 60,
-    maxCampaigns: -1,
-    maxContacts: -1,
-    maxAudioFiles: 200,
-    maxSipAccounts: 10,
-    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '60 parallel calls', '10 SIP accounts', 'Press-1 campaigns', 'Voicemail drop', 'Webhooks', 'Advanced AMD', 'Priority support'],
-  },
-  PRO: {
-    name: 'Pro',
-    price: 249,
-    maxConcurrent: 100,
+  GROWTH: {
+    name: 'Growth',
+    price: 99,
+    period: 'month',
+    maxConcurrent: 30,
     maxCampaigns: -1,
     maxContacts: -1,
     maxAudioFiles: -1,
-    maxSipAccounts: -1,     // unlimited
-    features: ['Unlimited calls through your SIP', 'Unlimited contacts', 'Unlimited campaigns', '100 parallel calls', 'Unlimited SIP accounts', 'Call recording', 'Team access', 'SLA support'],
+    maxSipAccounts: 15,
+    features: [
+      '15 SIP accounts',
+      '30 concurrent calls',
+      'Unlimited contacts',
+      'Unlimited campaigns',
+      'Advanced analytics',
+      'Press-1 campaigns',
+      'Call quality metrics',
+      'Webhooks',
+      'Priority support',
+    ],
+  },
+  SCALE: {
+    name: 'Scale',
+    price: 199,
+    period: 'month',
+    maxConcurrent: 75,
+    maxCampaigns: -1,
+    maxContacts: -1,
+    maxAudioFiles: -1,
+    maxSipAccounts: -1,
+    features: [
+      'Unlimited SIP accounts',
+      '75 concurrent calls',
+      'Unlimited contacts',
+      'Unlimited campaigns',
+      'Advanced reports',
+      'Team users',
+      'Webhooks + CSV exports',
+      'Priority support',
+    ],
+  },
+  PRO: {
+    // Legacy plan — maps to Scale for display purposes
+    name: 'Scale',
+    price: 199,
+    period: 'month',
+    maxConcurrent: 75,
+    maxCampaigns: -1,
+    maxContacts: -1,
+    maxAudioFiles: -1,
+    maxSipAccounts: -1,
+    features: [
+      'Unlimited SIP accounts',
+      '75 concurrent calls',
+      'Unlimited contacts',
+      'Unlimited campaigns',
+      'Advanced reports',
+      'Team users',
+      'Priority support',
+    ],
   },
   ENTERPRISE: {
     name: 'Enterprise',
-    price: 0, // Custom pricing
+    price: 0,
+    period: 'custom',
     maxConcurrent: 250,
     maxCampaigns: -1,
     maxContacts: -1,
     maxAudioFiles: -1,
     maxSipAccounts: -1,
-    features: ['250+ parallel calls', 'Dedicated infrastructure', 'White-label dashboard', 'Custom domain', 'Custom SIP routing', 'Compliance review', 'Dedicated support'],
+    features: [
+      '250+ concurrent calls',
+      'Dedicated server option',
+      'White label dashboard',
+      'Custom SIP routing',
+      'Compliance tools',
+      'Dedicated support',
+    ],
   },
 };
 
@@ -289,5 +357,64 @@ export class BillingService {
         hostedUrl: invoice.hosted_invoice_url,
       },
     });
+  }
+
+  /**
+   * Admin-only: Set a user's plan directly without Stripe.
+   * Used for testing, demos, and manually provisioned accounts.
+   */
+  async adminSetPlan(userId: string, plan: string) {
+    const planDetails = PLAN_DETAILS[plan.toUpperCase()];
+    if (!planDetails) {
+      throw new Error(`Unknown plan: ${plan}. Valid: ${Object.keys(PLAN_DETAILS).join(', ')}`);
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { organization: { include: { subscription: true } } },
+    });
+    if (!user?.organizationId) throw new Error('User has no organization');
+
+    const planKey = plan.toUpperCase() as any;
+
+    await this.prisma.subscription.upsert({
+      where: { organizationId: user.organizationId },
+      create: {
+        organizationId: user.organizationId,
+        plan: planKey,
+        status: planDetails.price === 0 ? 'TRIALING' : 'ACTIVE',
+        maxConcurrentCalls: planDetails.maxConcurrent,
+        maxCampaigns: planDetails.maxCampaigns,
+        maxContacts: planDetails.maxContacts,
+        maxAudioFiles: planDetails.maxAudioFiles,
+        maxSipAccounts: planDetails.maxSipAccounts,
+      },
+      update: {
+        plan: planKey,
+        status: planDetails.price === 0 ? 'TRIALING' : 'ACTIVE',
+        maxConcurrentCalls: planDetails.maxConcurrent,
+        maxCampaigns: planDetails.maxCampaigns,
+        maxContacts: planDetails.maxContacts,
+        maxAudioFiles: planDetails.maxAudioFiles,
+        maxSipAccounts: planDetails.maxSipAccounts,
+        cancelledAt: null,
+      },
+    });
+
+    await this.prisma.organization.update({
+      where: { id: user.organizationId },
+      data: { plan: planKey },
+    });
+
+    return {
+      success: true,
+      plan: planKey,
+      limits: {
+        maxConcurrentCalls: planDetails.maxConcurrent,
+        maxSipAccounts: planDetails.maxSipAccounts,
+        maxCampaigns: planDetails.maxCampaigns,
+        maxContacts: planDetails.maxContacts,
+      },
+    };
   }
 }

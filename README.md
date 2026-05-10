@@ -1,13 +1,17 @@
-# CallsPsy — Voice Broadcasting Platform
+# CallsPsy — Outbound Voice Broadcasting Platform
 
 <div align="center">
 
 <img src="https://img.shields.io/badge/CallsPsy-Voice%20Broadcasting-6366f1?style=for-the-badge" />
 
-**Launch outbound voice campaigns at scale. Connect your own SIP trunk, dial thousands of contacts, and track every call in real time.**
+**Bring your own SIP trunk. Run outbound voice campaigns at any scale. Pay only for the parallel dialing power you need.**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-callspsy.com-6366f1?style=flat-square)](https://callspsy.com)
 [![Status](https://img.shields.io/badge/Status-Production%20Ready-22c55e?style=flat-square)](#)
+[![Node](https://img.shields.io/badge/Node-20.x-339933?style=flat-square)](#)
+[![NestJS](https://img.shields.io/badge/NestJS-10.x-ea2845?style=flat-square)](#)
+[![Next.js](https://img.shields.io/badge/Next.js-14.x-000000?style=flat-square)](#)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-336791?style=flat-square)](#)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square)](#)
 
 </div>
 
@@ -15,32 +19,279 @@
 
 ## What is CallsPsy?
 
-CallsPsy is a cloud-based outbound voice broadcasting SaaS. You bring your SIP credentials, upload contacts and an audio message, and CallsPsy handles everything else — dialing, answering machine detection, real-time monitoring, and analytics.
+CallsPsy is a production-ready, self-hosted SaaS platform for running outbound voice campaigns. You connect your own SIP provider (Vonage, Twilio SIP, Plivo, Bandwidth, or any standard SIP trunk), upload your contact list and audio message, and CallsPsy handles the rest — dialing, AMD, voicemail drop, live monitoring, webhooks, and analytics.
 
-### Key Features
-
-| Feature | Description |
-|---------|-------------|
-| **Voice Campaigns** | Dial thousands of contacts automatically with configurable concurrency and call rate |
-| **Answering Machine Detection** | Automatically detect human vs voicemail — play audio to humans, drop a voicemail, or hang up |
-| **Real-time Dashboard** | Watch every call as it happens with live counters, AMD results, and answer rates |
-| **CSV Contact Import** | Upload any CSV — phone numbers are validated, deduplicated, and opt-out checked automatically |
-| **Audio Management** | Upload MP3 or WAV files, preview in-browser, manage your library |
-| **Campaign Analytics** | Answer rate, human rate, AMD breakdown, avg duration, total talk time, call quality (MOS) |
-| **SIP Account Management** | Connect any SIP trunk provider — TLS/SRTP encryption supported |
-| **Webhooks** | Fire HTTP callbacks to your CRM or backend when calls answer or complete |
-| **CSV Export** | Download full call results for any campaign |
-| **Multi-user** | Role-based access — admin and user roles |
+**You pay your SIP provider for call minutes. CallsPsy charges only for the number of simultaneous calls you want running.**
 
 ---
 
-## Quick Start
+## Table of Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Quick Start — Production](#quick-start--production)
+- [Local Development](#local-development)
+- [Docker Services](#docker-services)
+- [Environment Variables](#environment-variables)
+- [Pricing Plans](#pricing-plans)
+- [API Reference](#api-reference)
+- [WebSocket Events](#websocket-events)
+- [SIP Configuration](#sip-configuration)
+- [Management Commands](#management-commands)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## Features
+
+| Feature | Description |
+|---------|-------------|
+| **Bring Your Own SIP** | Connect any SIP trunk — Vonage Edge, Twilio, Plivo, Bandwidth, custom PBX |
+| **Parallel Dialing** | Run 2 to 250+ simultaneous calls; speed scales with your plan |
+| **Answering Machine Detection** | Detect human vs voicemail, play different audio or drop a voicemail |
+| **Voicemail Drop** | Queue a pre-recorded message when a machine answers |
+| **Press-1 Campaigns** | IVR-style campaigns that route callers who press a digit |
+| **Real-time Live Monitor** | Watch every active call, see AMD results and answer rates as they happen |
+| **CSV Contact Import** | Upload any CSV — phones are validated, deduplicated, and formatted automatically |
+| **Audio Management** | Upload MP3 or WAV, preview in-browser, manage your audio library |
+| **Campaign Analytics** | Answer rate, human rate, AMD breakdown, avg duration, total talk time, MOS score |
+| **Webhooks** | Fire HTTP callbacks to your CRM when calls answer, complete, or fail |
+| **CSV Export** | Download full per-call results for any campaign |
+| **Multi-user** | Admin and user roles per organization |
+| **TLS/SRTP Support** | Encrypted SIP signaling and media — Vonage Edge and similar providers just work |
+| **Billing System** | Stripe-powered subscription management with plan enforcement |
+
+---
+
+## Architecture
+
+```
+                    ┌─────────────────────────────────────┐
+                    │           callspsy.com               │
+                    │         Nginx (port 80/443)          │
+                    └────────────┬──────────────┬──────────┘
+                                 │              │
+                    ┌────────────▼──┐  ┌────────▼──────────┐
+                    │  Next.js 14   │  │   NestJS 10 API    │
+                    │  :3000        │  │   :3001            │
+                    │  (Frontend)   │  │   REST + WebSocket │
+                    └───────────────┘  └────────┬──────────┘
+                                                │
+                         ┌──────────────────────┼─────────────────────┐
+                         │                      │                     │
+               ┌─────────▼────┐      ┌──────────▼──────┐   ┌─────────▼──────┐
+               │  PostgreSQL  │      │     Redis        │   │  FreeSWITCH    │
+               │  :5432       │      │     :6379        │   │  ESL :8021     │
+               │  (Data)      │      │  (Queue/Cache)   │   │  SIP :5060/80  │
+               └──────────────┘      └─────────────────┘   └────────────────┘
+                                                                     │
+                                                            ┌────────▼────────┐
+                                                            │  Your SIP Trunk │
+                                                            │  (Vonage, etc.) │
+                                                            └─────────────────┘
+```
+
+**Key design decisions:**
+- FreeSWITCH and Kamailio run with `network_mode: host` — required for SIP/RTP NAT traversal
+- BullMQ (Redis-backed) handles campaign job queuing and retry logic
+- The backend writes gateway XML files; FreeSWITCH hot-reloads them via ESL `sofia rescan`
+- For local dev without FreeSWITCH, `scripts/mock-esl-server.js` simulates the full ESL protocol
+
+---
+
+## Project Structure
+
+```
+callspsy/
+├── apps/
+│   ├── backend/                       NestJS 10 REST API + WebSocket server
+│   │   ├── src/
+│   │   │   ├── main.ts                Bootstrap (CORS, Swagger, rate limit, validation)
+│   │   │   ├── app.module.ts          Root module wiring
+│   │   │   ├── health.controller.ts   GET /health
+│   │   │   ├── filters/
+│   │   │   │   └── global-exception.filter.ts
+│   │   │   ├── gateways/
+│   │   │   │   ├── websocket.gateway.ts   Socket.IO event gateway
+│   │   │   │   └── websocket.module.ts
+│   │   │   ├── guards/
+│   │   │   │   └── user-throttler.guard.ts
+│   │   │   ├── modules/
+│   │   │   │   ├── analytics/         Campaign analytics & reporting
+│   │   │   │   ├── audio-files/       Audio upload, storage, streaming
+│   │   │   │   ├── auth/              JWT auth, refresh tokens, password reset, email
+│   │   │   │   │   ├── dto/           login, register, forgot-password, reset-password
+│   │   │   │   │   ├── guards/        JwtAuthGuard
+│   │   │   │   │   └── strategies/    jwt, jwt-refresh, local
+│   │   │   │   ├── billing/           Stripe subscriptions, plan enforcement
+│   │   │   │   ├── campaigns/         Campaign CRUD, start/pause/stop, call logs
+│   │   │   │   │   ├── dto/           create-campaign, update-campaign
+│   │   │   │   │   └── campaign.processor.ts  BullMQ job processor
+│   │   │   │   ├── contacts/          Contact lists, CSV import, dedup, validation
+│   │   │   │   ├── dialer/            Call origination, AMD, voicemail drop logic
+│   │   │   │   ├── live-monitor/      Real-time active call stats
+│   │   │   │   ├── recordings/        Call recording management
+│   │   │   │   ├── sip-accounts/      SIP credential management, registration test
+│   │   │   │   │   └── dto/           create-sip-account, update-sip-account
+│   │   │   │   ├── system/            System status, ping, ESL health
+│   │   │   │   ├── users/             User profile, org management
+│   │   │   │   └── webhooks/          Outbound webhook delivery, HMAC signing
+│   │   │   │       └── dto/           webhook.dto
+│   │   │   ├── prisma/
+│   │   │   │   ├── prisma.module.ts
+│   │   │   │   └── prisma.service.ts
+│   │   │   └── services/
+│   │   │       ├── crypto/            Password hashing, token generation
+│   │   │       └── sip/
+│   │   │           ├── freeswitch-esl.service.ts   ESL connection + event bus
+│   │   │           ├── gateway-manager.service.ts  Gateway XML write + sofia rescan
+│   │   │           ├── sip-test.service.ts         Pre-flight credential checker
+│   │   │           ├── sip.service.ts              Call origination, uuid_kill
+│   │   │           └── sip.module.ts
+│   │   ├── prisma/
+│   │   │   ├── schema.prisma          DB schema (17 models, 7 billing plans)
+│   │   │   └── seed.ts                Dev seed data
+│   │   ├── Dockerfile                 Multi-stage: deps → builder → production
+│   │   ├── nest-cli.json
+│   │   ├── tsconfig.json
+│   │   └── package.json
+│   │
+│   └── frontend/                      Next.js 14 App Router UI
+│       ├── src/
+│       │   ├── app/
+│       │   │   ├── page.tsx               Landing page (pricing, FAQ, features)
+│       │   │   ├── layout.tsx             Root layout (fonts, metadata, providers)
+│       │   │   ├── globals.css            Tailwind base + CSS variables
+│       │   │   ├── providers.tsx          QueryClient, Toaster, ThemeProvider
+│       │   │   ├── (auth)/                Auth route group (no sidebar)
+│       │   │   │   ├── layout.tsx
+│       │   │   │   ├── login/page.tsx
+│       │   │   │   ├── signup/page.tsx     Plan-aware, Suspense-wrapped
+│       │   │   │   └── forgot-password/page.tsx
+│       │   │   ├── (dashboard)/           Dashboard route group (with sidebar)
+│       │   │   │   ├── layout.tsx
+│       │   │   │   ├── dashboard/page.tsx  Stats, live calls, recent events
+│       │   │   │   ├── campaigns/
+│       │   │   │   │   ├── page.tsx        Campaign list + create
+│       │   │   │   │   └── [id]/page.tsx   Campaign detail + live monitor
+│       │   │   │   ├── contacts/page.tsx   Contact lists + CSV import
+│       │   │   │   ├── audio-files/page.tsx
+│       │   │   │   ├── sip-accounts/page.tsx  SIP CRUD + test credentials
+│       │   │   │   ├── live-monitor/page.tsx
+│       │   │   │   ├── analytics/page.tsx
+│       │   │   │   ├── reports/page.tsx
+│       │   │   │   ├── recordings/page.tsx
+│       │   │   │   ├── dialer/page.tsx
+│       │   │   │   ├── billing/page.tsx    Plan info + cancel subscription
+│       │   │   │   ├── settings/page.tsx
+│       │   │   │   └── status/page.tsx     System health checks
+│       │   │   ├── (legal)/               Footer legal pages
+│       │   │   │   ├── layout.tsx
+│       │   │   │   ├── privacy/page.tsx
+│       │   │   │   ├── terms/page.tsx
+│       │   │   │   └── gdpr/page.tsx
+│       │   │   └── contact/page.tsx        Enterprise contact form
+│       │   ├── components/
+│       │   │   ├── layout/
+│       │   │   │   ├── Sidebar.tsx         Collapsible navigation
+│       │   │   │   └── TopBar.tsx          User menu, notifications
+│       │   │   ├── dashboard/
+│       │   │   │   ├── StatsCard.tsx
+│       │   │   │   ├── CallsChart.tsx
+│       │   │   │   ├── LiveCallsWidget.tsx
+│       │   │   │   ├── RecentEvents.tsx
+│       │   │   │   └── RtpQualityWidget.tsx
+│       │   │   ├── campaigns/
+│       │   │   │   └── CreateCampaignModal.tsx
+│       │   │   ├── sip-accounts/
+│       │   │   │   └── AddSipAccountModal.tsx
+│       │   │   ├── ErrorBoundary.tsx
+│       │   │   └── OfflineBanner.tsx
+│       │   ├── hooks/
+│       │   │   └── useLiveStats.ts        WebSocket stats hook
+│       │   ├── lib/
+│       │   │   ├── api.ts                 Axios instance + interceptors
+│       │   │   └── utils.ts               cn(), formatters
+│       │   └── store/
+│       │       └── auth.store.ts          Zustand auth state
+│       ├── public/
+│       │   └── favicon.svg
+│       ├── Dockerfile                     Multi-stage: deps → builder → production
+│       ├── next.config.js                 Standalone output, API rewrites
+│       ├── tailwind.config.ts
+│       └── package.json
+│
+├── packages/
+│   └── shared/                        Shared TypeScript types
+│       ├── src/
+│       │   └── types.ts               Common interfaces (Campaign, Contact, SipAccount…)
+│       └── package.json
+│
+├── infra/
+│   ├── freeswitch/                    FreeSWITCH SIP media server
+│   │   ├── Dockerfile
+│   │   ├── docker-entrypoint.sh
+│   │   ├── conf/
+│   │   │   ├── autoload_configs/
+│   │   │   │   ├── sofia.conf.xml     SIP profile (TLS, SRTP, NAT)
+│   │   │   │   ├── event_socket.conf.xml
+│   │   │   │   ├── modules.conf.xml
+│   │   │   │   ├── lua.conf.xml
+│   │   │   │   ├── acl.conf.xml
+│   │   │   │   └── switch.conf.xml
+│   │   │   ├── dialplan/
+│   │   │   │   └── callspsy_outbound.xml
+│   │   │   └── sip_profiles/
+│   │   │       └── gateways/
+│   │   │           └── vonage-edge.xml
+│   │   └── scripts/
+│   │       ├── amd.lua               Answering machine detection
+│   │       ├── call_complete.lua     Post-call webhook + DB update
+│   │       └── startup.lua
+│   ├── kamailio/                      Kamailio SIP proxy
+│   │   ├── Dockerfile
+│   │   ├── docker-entrypoint.sh
+│   │   ├── kamailio.cfg
+│   │   └── dispatcher.list
+│   ├── nginx/                         Reverse proxy + SSL
+│   │   ├── nginx.conf
+│   │   └── conf.d/
+│   │       └── callspsy.conf
+│   ├── coturn/                        STUN/TURN server
+│   │   └── turnserver.conf
+│   └── rtpengine/                     RTP media relay
+│
+├── scripts/
+│   ├── mock-esl-server.js            Local dev FreeSWITCH ESL simulator
+│   ├── check-sip.sh                  SIP connectivity diagnostic
+│   ├── test-calls.sh                 Bulk call test script
+│   ├── health-check.sh               Service health checker
+│   ├── get-ssl-cert.sh               Certbot automation
+│   └── postgres-init.sql             DB init SQL (extensions, roles)
+│
+├── docs/
+│   └── aws-deployment.md             AWS EC2 deployment guide
+│
+├── docker-compose.yml                Production stack (10 services)
+├── docker-compose.dev.yml            Dev overrides (hot reload, bind mounts)
+├── Makefile                          Convenience targets (up, down, logs, migrate…)
+├── ecosystem.config.js               PM2 config (alternative to Docker)
+├── setup.sh                          One-click deploy script
+├── .env.example                      Environment variable template
+├── package.json                      npm workspaces root
+├── AGENTS.md                         AI agent instructions
+└── README.md                         ← You are here
+```
+
+---
+
+## Quick Start — Production
 
 ### Prerequisites
-
-- Ubuntu 20.04 / 22.04 (or any modern Linux)
+- Ubuntu 20.04 / 22.04 (or any modern Linux with Docker)
 - 4 GB RAM minimum (8 GB recommended)
-- A SIP trunk account (any SIP provider)
+- A SIP trunk account (Vonage, Twilio SIP, Plivo, Bandwidth, or any standard SIP provider)
 
 ### One-Command Deploy
 
@@ -50,190 +301,485 @@ cd callspsy
 sudo ./setup.sh
 ```
 
-That's it. The setup script installs Docker, generates secure secrets, runs database migrations, and starts all services. Takes about 5–10 minutes on first run.
+The script automatically:
+1. Installs Docker and Docker Compose (if not present)
+2. Generates secure random secrets for JWT, DB, Redis, and ESL
+3. Writes a `.env` file from `.env.example`
+4. Creates the PostgreSQL database and runs all migrations
+5. Builds Docker images and starts all services
 
-**With a custom domain:**
+**With a custom domain (recommended):**
 ```bash
-sudo ./setup.sh --domain app.callspsy.com
+sudo ./setup.sh --domain callspsy.com
+# or skip firewall setup (e.g. if using AWS Security Groups):
+sudo ./setup.sh --domain callspsy.com --skip-firewall
 ```
 
-Access the dashboard at `http://YOUR_IP:3000` after setup completes.
+After setup, access the dashboard at `http://YOUR_SERVER_IP` (or your domain after DNS propagation).
+
+### SSL Certificate (after DNS points to your server)
+
+Nginx reads TLS files from the **`nginx_ssl` Docker volume** at `fullchain.pem` and `privkey.pem`. On first deploy, `setup.sh` runs `scripts/ssl-bootstrap-selfsigned.sh` so nginx can start; browsers will warn until you install a real certificate.
+
+```bash
+# After callspsy.com (and www) resolve to this machine and port 80 is reachable:
+bash scripts/ssl-certbot-webroot.sh
+# or:
+make ssl-certbot
+```
+
+Optional: set `SSL_EMAIL=you@yourcompany.com` in `.env` before running certbot.
+
+```bash
+docker compose restart nginx
+```
 
 ---
 
-## Running Locally (Development)
+## Local Development
+
+### 1. Install Dependencies
 
 ```bash
-# Install dependencies
+# Install all workspace packages from repo root
+npm install
+
+# Or individually:
 cd apps/backend && npm install
-cd ../frontend && npm install
+cd apps/frontend && npm install
+```
 
-# Start infrastructure (database + cache)
+### 2. Set Up Environment
+
+```bash
+cp .env.example .env
+# Edit .env — at minimum set:
+#   JWT_SECRET, JWT_REFRESH_SECRET (32+ random chars each)
+#   DB_PASSWORD, REDIS_PASSWORD
+```
+
+### 3. Start Infrastructure
+
+```bash
+# Start PostgreSQL and Redis in Docker
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis
+```
 
-# Run backend
-cd apps/backend && npm run start:dev   # http://localhost:3001
+### 4. Run Database Migrations
 
-# Run frontend
+```bash
+cd apps/backend
+npx prisma migrate deploy
+# Optional: seed with demo data
+npx prisma db seed
+```
+
+### 5. Start the Mock ESL Server
+
+The mock ESL server simulates FreeSWITCH locally — required for SIP account tests and campaign runs without a real FreeSWITCH instance.
+
+```bash
+node scripts/mock-esl-server.js
+# Listens on 0.0.0.0:8021, password: ClueCon
+```
+
+### 6. Start the Applications
+
+```bash
+# Terminal 1 — Backend
+cd apps/backend && npm run start:dev    # http://localhost:3001
+#                                        Swagger: http://localhost:3001/api/docs
+
+# Terminal 2 — Frontend
 cd apps/frontend && npm run dev         # http://localhost:3000
 ```
 
-Copy `.env.example` to `.env` and fill in at minimum `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DB_PASSWORD`, `REDIS_PASSWORD`, and `DATABASE_URL`.
-
 ---
 
-## Connecting Your SIP Account
+## Docker Services
 
-1. Go to **SIP Accounts** in the dashboard
-2. Click **Add SIP Account**
-3. Enter your SIP server, username, and password
-4. Click Save — CallsPsy will register and show the status (takes 5–10 seconds)
-5. Click **Test Connection** to verify before running campaigns
+All services are defined in `docker-compose.yml`. The full production stack:
 
-CallsPsy supports all standard SIP trunk providers. TLS transport and SRTP encryption are supported automatically.
+| Container | Image | Port | Purpose |
+|-----------|-------|------|---------|
+| `callspsy_backend` | `callspsy-backend` (local build) | `3001` | NestJS REST API + WebSocket |
+| `callspsy_frontend` | `callspsy-frontend` (local build) | `3000` | Next.js production server |
+| `callspsy_postgres` | `postgres:15-alpine` | `5432` (localhost only) | Primary database |
+| `callspsy_redis` | `redis:7-alpine` | `6379` (localhost only) | Job queue + cache |
+| `callspsy_nginx` | `nginx:1.25-alpine` | `80`, `443` | Reverse proxy + SSL termination |
+| `callspsy_certbot` | `certbot/certbot` | — | SSL certificate renewal |
+| `callspsy_freeswitch` | `callspsy-freeswitch` (local build) | host | SIP media server (network_mode: host) |
+| `callspsy_kamailio` | `callspsy-kamailio` (local build) | host | SIP proxy (network_mode: host) |
+| `callspsy_rtpengine` | `callspsy-rtpengine` (local build) | host | RTP media relay |
+| `callspsy_coturn` | `coturn/coturn` | `3478` | STUN/TURN (WebRTC NAT traversal) |
 
----
+> **Note:** FreeSWITCH, Kamailio, and RTPengine use `network_mode: host`. This is a hard requirement — SIP signaling and RTP media will break behind a Docker bridge network due to NAT.
 
-## Running a Campaign
+### Networking
 
-1. **Upload Contacts** — Contacts → New List → import a CSV with a `phone` column
-2. **Upload Audio** — Audio Files → drag and drop an MP3 or WAV (max 50 MB)
-3. **Create Campaign** — Campaigns → New Campaign → select SIP account, contact list, audio file
-4. **Configure** — set concurrency (simultaneous calls), call rate (per second), and AMD action
-5. **Start** — click the ▶ button and watch the live monitor
+All bridge-mode containers share the `callspsy_net` network (`172.20.0.0/24`):
 
----
-
-## Project Structure
-
-```
-callspsy/
-├── apps/
-│   ├── backend/     NestJS 10 API + WebSocket server
-│   └── frontend/    Next.js 14 dashboard
-├── packages/
-│   └── shared/      Shared TypeScript types
-├── infra/           Server configuration (nginx, SSL)
-├── scripts/         Utility scripts
-├── docker-compose.yml
-└── setup.sh         One-click deploy
-```
-
----
-
-## API Reference
-
-Full interactive API documentation: `http://YOUR_IP:3001/api/docs`
-
-### Authentication
-```bash
-POST /api/auth/login     # { email, password } → { accessToken, refreshToken, user }
-POST /api/auth/register  # { email, password, firstName, lastName }
-POST /api/auth/refresh   # { refreshToken } → { accessToken, refreshToken }
-```
-
-### Core Endpoints
-```bash
-# SIP Accounts
-POST   /api/sip-accounts
-GET    /api/sip-accounts
-POST   /api/sip-accounts/:id/test
-POST   /api/sip-accounts/test-credentials
-
-# Campaigns
-POST   /api/campaigns
-POST   /api/campaigns/:id/start
-POST   /api/campaigns/:id/pause
-POST   /api/campaigns/:id/stop
-GET    /api/campaigns/:id/call-logs
-GET    /api/campaigns/:id/export       # CSV download
-
-# Contacts
-POST   /api/contacts/lists
-POST   /api/contacts/lists/:id/import  # CSV upload
-GET    /api/contacts/lists/:id/contacts
-
-# Audio Files
-POST   /api/audio-files/upload
-GET    /api/audio-files/:id/stream
-
-# Webhooks
-POST   /api/webhooks
-GET    /api/webhooks/events            # Supported event types
-```
-
-### WebSocket Events
-```javascript
-// Connect
-const socket = io('http://localhost:3001', { auth: { token: accessToken } })
-
-// Subscribe to campaign updates
-socket.emit('join:campaign', { campaignId })
-
-// Listen for events
-socket.on('call:hangup',        data => { /* status, duration, amdResult */ })
-socket.on('campaign:progress',  data => { /* dialedCount, total, activeCalls */ })
-socket.on('campaign:completed', data => { /* final stats */ })
-```
+| Container | Static IP |
+|-----------|-----------|
+| `callspsy_postgres` | `172.20.0.10` |
+| `callspsy_redis` | `172.20.0.11` |
+| `callspsy_backend` | `172.20.0.20` |
+| `callspsy_frontend` | `172.20.0.21` |
+| `callspsy_nginx` | `172.20.0.30` |
 
 ---
 
 ## Environment Variables
 
-Copy `.env.example` to `.env`. Required variables:
+Copy `.env.example` to `.env` before starting. The `setup.sh` script auto-generates secure values.
+
+### Required
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `JWT_SECRET` | Access token secret (32+ chars) | `openssl rand -base64 48` |
+| `JWT_REFRESH_SECRET` | Refresh token secret (different from above) | `openssl rand -base64 48` |
+| `DB_PASSWORD` | PostgreSQL password | `str0ng_pass_here` |
+| `DATABASE_URL` | Full Postgres connection string | `postgresql://callspsy:pass@postgres:5432/callspsy_db` |
+| `REDIS_PASSWORD` | Redis password | `str0ng_redis_pass` |
+| `FREESWITCH_ESL_PASSWORD` | FreeSWITCH ESL password | `ClueCon` (change in production) |
+
+### Application
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NODE_ENV` | `production` | `production` or `development` |
+| `APP_PORT` | `3001` | Backend port |
+| `APP_URL` | `https://callspsy.com` | Public backend URL |
+| `FRONTEND_URL` | `https://callspsy.com` | CORS allowed origin |
+| `DOMAIN` | `callspsy.com` | Your domain |
+| `PUBLIC_IP` | — | Server public IP (auto-detected by setup.sh) |
+
+### Email (optional — for password reset)
 
 | Variable | Description |
 |----------|-------------|
-| `JWT_SECRET` | Secret for access tokens (32+ chars) |
-| `JWT_REFRESH_SECRET` | Secret for refresh tokens (different from above) |
-| `DB_PASSWORD` | PostgreSQL password |
-| `DATABASE_URL` | Full PostgreSQL connection string |
-| `REDIS_PASSWORD` | Redis password |
+| `MAIL_HOST` | SMTP server hostname |
+| `MAIL_PORT` | SMTP port (587 for TLS) |
+| `MAIL_USER` | SMTP username |
+| `MAIL_PASS` | SMTP password |
+| `MAIL_FROM` | Sender address (e.g. `noreply@callspsy.com`) |
 
-Optional:
+### Stripe (optional — for billing)
 
 | Variable | Description |
 |----------|-------------|
-| `DOMAIN` | Your domain (e.g. `app.callspsy.com`) |
-| `MAIL_HOST` / `MAIL_USER` / `MAIL_PASS` | SMTP for email verification |
-| `STRIPE_SECRET_KEY` | Enable billing/subscriptions |
-| `PUBLIC_IP` | Server's public IP (auto-detected by setup.sh) |
+| `STRIPE_SECRET_KEY` | Stripe secret key (`sk_live_...`) |
+| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
+| `STRIPE_PRICE_STARTER` | Stripe Price ID for Starter plan |
+| `STRIPE_PRICE_GROWTH` | Stripe Price ID for Growth plan |
+| `STRIPE_PRICE_SCALE` | Stripe Price ID for Scale plan |
+| `STRIPE_PRICE_PRO` | Stripe Price ID for Pro plan |
+
+### Frontend
+
+| Variable | Description |
+|----------|-------------|
+| `NEXT_PUBLIC_API_URL` | Backend URL accessible from the browser |
+| `NEXT_PUBLIC_WS_URL` | WebSocket URL (same as API URL in most deployments) |
+| `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Stripe publishable key (`pk_live_...`) |
+
+---
+
+## Pricing Plans
+
+CallsPsy charges for **parallel call capacity** only. All paid plans include unlimited calls, contacts, lists, and campaigns.
+
+| Plan | Price | Parallel Calls | SIP Accounts |
+|------|-------|---------------|--------------|
+| Free | $0/mo | 2 | 1 |
+| Starter | $49/mo | 10 | 2 |
+| Growth | $99/mo | 30 | 5 |
+| Scale | $165/mo | 60 | 10 |
+| Pro | $249/mo | 100 | Unlimited |
+| Enterprise | Custom | 250+ | Unlimited |
+
+**Add-ons** (monthly):
+- Extra 25 parallel calls: $49
+- Extra 50 parallel calls: $89
+- Extra 100 parallel calls: $149
+- White label dashboard: $199
+- Custom domain: $49
+- Call recording: $49
+- Advanced compliance tools: $99
+- Dedicated server: custom pricing
+
+---
+
+## API Reference
+
+Interactive docs available at: `http://YOUR_SERVER:3001/api/docs`
+
+### Authentication
+
+```bash
+POST /api/auth/register    # { firstName, lastName, email, password, organizationName }
+POST /api/auth/login       # { email, password } → { accessToken, refreshToken, user }
+POST /api/auth/refresh     # { refreshToken } → { accessToken, refreshToken }
+POST /api/auth/logout
+GET  /api/auth/me          # Current user profile
+POST /api/auth/forgot-password   # { email }
+POST /api/auth/reset-password    # { token, newPassword }
+```
+
+### SIP Accounts
+
+```bash
+GET    /api/sip-accounts
+POST   /api/sip-accounts          # Create + write gateway XML
+GET    /api/sip-accounts/:id
+PATCH  /api/sip-accounts/:id
+DELETE /api/sip-accounts/:id
+POST   /api/sip-accounts/:id/test              # Test saved account registration
+POST   /api/sip-accounts/test-credentials      # Pre-flight test (no save required)
+```
+
+### Campaigns
+
+```bash
+GET    /api/campaigns             # List (paginated)
+POST   /api/campaigns             # Create
+GET    /api/campaigns/:id
+PATCH  /api/campaigns/:id
+DELETE /api/campaigns/:id
+POST   /api/campaigns/:id/start
+POST   /api/campaigns/:id/pause
+POST   /api/campaigns/:id/resume
+POST   /api/campaigns/:id/stop
+GET    /api/campaigns/:id/call-logs    # Per-call results (paginated)
+GET    /api/campaigns/:id/export       # CSV download of all call results
+```
+
+### Contacts
+
+```bash
+GET    /api/contacts/lists
+POST   /api/contacts/lists
+GET    /api/contacts/lists/:id
+DELETE /api/contacts/lists/:id
+POST   /api/contacts/lists/:id/import    # Multipart CSV upload
+GET    /api/contacts/lists/:id/contacts  # Paginated contacts
+DELETE /api/contacts/:id
+```
+
+### Audio Files
+
+```bash
+GET    /api/audio-files
+POST   /api/audio-files/upload           # Multipart file upload (MP3/WAV)
+GET    /api/audio-files/:id
+DELETE /api/audio-files/:id
+GET    /api/audio-files/:id/stream       # Streaming playback
+```
+
+### Webhooks
+
+```bash
+GET    /api/webhooks
+POST   /api/webhooks
+GET    /api/webhooks/:id
+PUT    /api/webhooks/:id
+DELETE /api/webhooks/:id
+POST   /api/webhooks/:id/test            # Send a test payload
+PATCH  /api/webhooks/:id/rotate-secret  # Rotate HMAC signing secret
+GET    /api/webhooks/events              # List of supported event types
+```
+
+### Billing
+
+```bash
+GET    /api/billing/plans                # All available plans + features
+GET    /api/billing/subscription         # Current subscription
+POST   /api/billing/checkout             # Create Stripe checkout session
+POST   /api/billing/cancel               # Cancel at period end
+POST   /api/billing/webhook              # Stripe webhook handler
+```
+
+### Analytics & Reports
+
+```bash
+GET    /api/analytics/overview           # Aggregate stats across all campaigns
+GET    /api/analytics/campaigns/:id      # Per-campaign detailed analytics
+GET    /api/analytics/timeline           # Calls over time (hourly/daily)
+```
+
+### System
+
+```bash
+GET    /health                           # { status, database, timestamp }
+GET    /api/system/ping                  # ESL connectivity check
+GET    /api/system/status                # All service health (DB, Redis, ESL)
+```
+
+---
+
+## WebSocket Events
+
+Connect using Socket.IO with a JWT bearer token:
+
+```javascript
+import { io } from 'socket.io-client'
+
+const socket = io('https://callspsy.com', {
+  auth: { token: accessToken }
+})
+
+// Subscribe to a campaign's live events
+socket.emit('join:campaign', { campaignId: 'uuid' })
+
+// Real-time call events
+socket.on('call:answer',    data => { /* uuid, contactId, callerId */ })
+socket.on('call:hangup',    data => { /* uuid, duration, amdResult, disposition */ })
+socket.on('call:amd',       data => { /* uuid, result: 'HUMAN' | 'MACHINE' */ })
+socket.on('call:progress',  data => { /* uuid, state */ })
+
+// Campaign events
+socket.on('campaign:progress',  data => { /* dialedCount, total, activeCalls, answerRate */ })
+socket.on('campaign:completed', data => { /* final stats summary */ })
+socket.on('campaign:paused',    data => { /* pausedAt */ })
+socket.on('campaign:error',     data => { /* message */ })
+```
+
+---
+
+## SIP Configuration
+
+### Connecting Vonage Edge (TLS)
+
+| Field | Value |
+|-------|-------|
+| SIP Server | `edge3-tlssbc2va.prod.vonedge.com` |
+| Port | `5061` |
+| Transport | `TLS` |
+| Username | Your Vonage SIP username |
+| Password | Your Vonage SIP password |
+
+The frontend auto-detects Vonage Edge hostnames and pre-selects TLS + port 5061.
+
+### General SIP Settings
+
+| Field | Recommended |
+|-------|-------------|
+| Transport | `TLS` (encrypted) or `UDP` |
+| Port | `5061` (TLS) or `5060` (UDP) |
+| Max Concurrent Calls | Match your SIP provider's channel limit |
+| Calls Per Second | Start at 1–2; increase if your provider allows |
+
+### Firewall Requirements
+
+For SIP/RTP to work in production, the following ports must be open:
+
+| Port(s) | Protocol | Direction | Purpose |
+|---------|----------|-----------|---------|
+| 80, 443 | TCP | Inbound | HTTP/HTTPS |
+| 5060 | UDP/TCP | Outbound | SIP signaling |
+| 5061 | TCP | Outbound | SIP-TLS signaling |
+| 10000–20000 | UDP | Both | RTP media |
+| 3478 | UDP/TCP | Inbound | STUN/TURN |
 
 ---
 
 ## Management Commands
 
+Using the included `Makefile`:
+
 ```bash
-make up          # Start all services
-make down        # Stop all services
-make logs        # Tail all logs
-make logs-backend
-make migrate     # Run database migrations
-make backup      # Export database
-make status      # Service health overview
-make ssl-certbot # Get SSL certificate (requires domain)
+make up              # Start all services (docker compose up -d)
+make down            # Stop all services
+make restart         # Restart all services
+make logs            # Tail all container logs
+make logs-backend    # Tail backend logs only
+make logs-frontend   # Tail frontend logs only
+make shell-backend   # Open a shell in the backend container
+make migrate         # Run pending Prisma migrations
+make migrate-reset   # Drop and re-create the database (DESTRUCTIVE)
+make backup          # Dump the database to a .sql file
+make restore         # Restore from a .sql dump
+make status          # Show container health overview
+make ssl-certbot     # Get/renew SSL certificate via Let's Encrypt
+make clean           # Remove stopped containers and dangling images
+```
+
+Direct Docker Compose commands:
+
+```bash
+# View container health
+docker compose ps
+
+# Tail specific container
+docker compose logs -f backend
+
+# Run a migration manually
+docker exec callspsy_backend npx prisma migrate deploy
+
+# Open a DB shell
+docker exec -it callspsy_postgres psql -U callspsy -d callspsy_db
+
+# Rebuild and restart a specific service
+docker compose up -d --build backend
 ```
 
 ---
 
 ## Troubleshooting
 
-**SIP account stays "Unregistered"**
-- Double-check credentials — wrong password is the most common cause
-- Make sure your server's IP is whitelisted in your SIP provider portal
-- Verify the SIP server hostname resolves correctly
+### SIP Account Stays "Unregistered"
+- Verify credentials in your SIP provider portal — wrong password is the most common cause
+- Check that your server IP is whitelisted/allowed by your SIP provider
+- For Vonage Edge: ensure you are using TLS transport on port 5061
+- Run `scripts/check-sip.sh` to test connectivity from the server
 
-**Calls fail immediately**
-- Verify the SIP account is Registered before starting a campaign
-- Check the System Status page — all services must be green
-- Make sure firewall allows outbound calls
+### Calls Fail Immediately
+- The SIP account must show **REGISTERED** before starting a campaign
+- Check firewall: outbound UDP 5060/5061 and 10000–20000 must be open
+- Check the System Status page — all services should be green
+- FreeSWITCH logs: `docker compose logs freeswitch`
 
-**Audio doesn't play**
-- The audio file must be in READY status
-- MP3 and WAV are supported; WAV 8kHz mono is most compatible
+### Frontend "Cannot Connect to Backend"
+- Verify `NEXT_PUBLIC_API_URL` is set correctly in `.env`
+- Ensure the backend container is healthy: `docker compose ps`
+- Check CORS: `FRONTEND_URL` in `.env` must match the browser's origin exactly
 
-**No audio on connected call**
-- This is usually a network/firewall issue — ensure UDP ports 10000–20000 are open for RTP
+### "ESL Disconnected" Errors
+- In production: FreeSWITCH container must be running — `docker compose logs freeswitch`
+- In local dev: Run `node scripts/mock-esl-server.js` before starting the backend
+- Check `FREESWITCH_ESL_PASSWORD` matches `event_socket.conf.xml`
+
+### Database Migration Errors
+```bash
+cd apps/backend
+npx prisma migrate status           # Check pending migrations
+npx prisma migrate deploy           # Apply all pending migrations
+```
+
+### No Audio on Connected Calls
+- RTP ports 10000–20000 (UDP) must be open both inbound and outbound
+- Check RTPengine is running: `docker compose logs rtpengine`
+- Ensure the server's `PUBLIC_IP` in `.env` is correct
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| **Frontend** | Next.js 14 (App Router), TypeScript, Tailwind CSS, Zustand, TanStack Query, Socket.IO client |
+| **Backend** | NestJS 10, TypeScript, BullMQ, Passport JWT, Socket.IO, Swagger |
+| **Database** | PostgreSQL 15 (Prisma ORM) |
+| **Cache / Queue** | Redis 7 (BullMQ) |
+| **SIP Server** | FreeSWITCH (ESL via `modesl`) |
+| **SIP Proxy** | Kamailio |
+| **RTP Relay** | RTPengine |
+| **STUN/TURN** | Coturn |
+| **Proxy** | Nginx 1.25 |
+| **Containers** | Docker + Docker Compose |
+| **Billing** | Stripe |
+| **Phone Validation** | libphonenumber-js |
 
 ---
 

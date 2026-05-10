@@ -4,7 +4,7 @@ WORKDIR /app
 # ─── Dependencies ─────────────────────────────────────────────────────────────
 FROM base AS deps
 COPY package*.json ./
-RUN npm ci
+RUN npm install --legacy-peer-deps
 
 # ─── Development ──────────────────────────────────────────────────────────────
 FROM base AS development
@@ -17,13 +17,14 @@ CMD ["npm", "run", "dev"]
 FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED 1
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 # ─── Production ───────────────────────────────────────────────────────────────
 FROM node:20-alpine AS production
 WORKDIR /app
 
+RUN apk add --no-cache wget
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
@@ -32,7 +33,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 USER nextjs
 EXPOSE 3000
-ENV PORT 3000
-ENV NEXT_TELEMETRY_DISABLED 1
+ENV PORT=3000
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV HOSTNAME=0.0.0.0
 
 CMD ["node", "server.js"]

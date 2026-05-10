@@ -27,9 +27,10 @@ export class CreateCampaignDto {
   @IsUUID()
   contactListId: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsUUID()
-  audioFileId: string;
+  audioFileId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

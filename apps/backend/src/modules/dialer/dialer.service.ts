@@ -135,14 +135,53 @@ export class DialerService {
   }
 
   async getCallHistory(userId: string, limit = 50): Promise<any[]> {
-    return this.prisma.dialerLog.findMany({
+    const logs = await this.prisma.dialerLog.findMany({
       where: { userId },
       orderBy: { startedAt: 'desc' },
       take: limit,
       include: {
-        sipAccount: { select: { name: true } },
+        sipAccount: { select: { name: true, sipServer: true, callerIdNumber: true, maxConcurrentCalls: true } },
       },
     });
+    return logs.map(l => ({
+      ...l,
+      sipAccountName: (l as any).sipAccount?.name ?? l.sipAccountId,
+      sipAccountServer: (l as any).sipAccount?.sipServer ?? null,
+      sipAccountCallerIdDefault: (l as any).sipAccount?.callerIdNumber ?? null,
+      sipAccountMaxChannels: (l as any).sipAccount?.maxConcurrentCalls ?? null,
+    }));
+  }
+
+  /** Get plan concurrency limits + active call count for SIP visibility widget */
+  async getConcurrencyInfo(userId: string) {
+    const [sub, sipAccounts] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        include: { organization: { include: { subscription: true } } },
+      }),
+      this.prisma.sipAccount.findMany({
+        where: { userId, active: true },
+        select: { id: true, name: true, sipServer: true, status: true, maxConcurrentCalls: true, callerIdNumber: true },
+      }),
+    ]);
+
+    const planMax = sub?.organization?.subscription?.maxConcurrentCalls ?? null;
+    const activeCalls = (await this.getActiveCalls(userId)).length;
+
+    return {
+      planConcurrencyLimit: planMax,
+      planName: sub?.organization?.subscription?.plan ?? null,
+      activeCalls,
+      availableChannels: planMax !== null ? Math.max(0, planMax - activeCalls) : null,
+      sipAccounts: sipAccounts.map(a => ({
+        id: a.id,
+        name: a.name,
+        sipServer: a.sipServer,
+        status: a.status,
+        maxChannels: a.maxConcurrentCalls,
+        callerIdDefault: a.callerIdNumber,
+      })),
+    };
   }
 
   async getStats(userId: string) {

@@ -46,4 +46,10 @@ export class DialerController {
   getStats(@Request() req: any) {
     return this.service.getStats(req.user.id);
   }
+
+  @Get('concurrency')
+  @ApiOperation({ summary: 'Plan concurrency limits + active call count for SIP visibility' })
+  getConcurrencyInfo(@Request() req: any) {
+    return this.service.getConcurrencyInfo(req.user.id);
+  }
 }

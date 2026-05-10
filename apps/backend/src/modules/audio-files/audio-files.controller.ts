@@ -17,7 +17,7 @@ export class AudioFilesController {
   constructor(private service: AudioFilesService) {}
 
   @Post('upload')
-  @ApiOperation({ summary: 'Upload an audio file' })
+  @ApiOperation({ summary: 'Upload an audio file (MP3 or WAV, max 50 MB)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('file'))
   upload(
@@ -35,23 +35,40 @@ export class AudioFilesController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get an audio file' })
+  @ApiOperation({ summary: 'Get an audio file record' })
   findOne(@Req() req, @Param('id') id: string) {
     return this.service.findOne(req.user.id, id);
   }
 
   @Get(':id/stream')
-  @ApiOperation({ summary: 'Stream an audio file' })
-  async stream(@Req() req, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
-    const filePath = await this.service.getStoragePath(id);
+  @ApiOperation({ summary: 'Stream an audio file (ownership-checked)' })
+  async stream(
+    @Req() req,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // Ownership check — throws NotFoundException for other users' files
+    const audioFile = await this.service.findOne(req.user.id, id);
+
+    const filePath = audioFile.storagePath;
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ message: 'Audio file not found on disk' });
+      return;
+    }
+
     const stat = fs.statSync(filePath);
+
+    // Derive correct content type from stored mimeType
+    const mimeType = audioFile.mimeType || 'audio/mpeg';
+
     res.set({
-      'Content-Type': 'audio/mpeg',
+      'Content-Type': mimeType,
       'Content-Length': stat.size,
-      'Accept-Ranges': 'bytes',
+      'Content-Disposition': `inline; filename="${audioFile.filename}"`,
+      'Cache-Control': 'private, max-age=3600',
     });
-    const fileStream = fs.createReadStream(filePath);
-    return new StreamableFile(fileStream);
+
+    return new StreamableFile(fs.createReadStream(filePath));
   }
 
   @Delete(':id')

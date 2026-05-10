@@ -127,7 +127,20 @@ function handleApiCommand(sock, command, args, subscribedEvents) {
       gateways.delete(gwName);
       log(`Removed gateway: ${gwName}`);
     } else {
-      log(`Sofia rescan requested`);
+      // Re-scan directory and register any new gateway XML files
+      try {
+        const files = fs.readdirSync(GATEWAY_DIR).filter(f => f.endsWith('.xml'));
+        for (const file of files) {
+          const name = file.replace('.xml', '');
+          if (!gateways.has(name)) {
+            gateways.set(name, { registeredAt: Date.now(), status: 'TRYING' });
+            log(`Rescan: registered gateway ${name}`);
+          }
+        }
+        log(`Sofia rescan complete — ${gateways.size} gateway(s) active`);
+      } catch (e) {
+        log(`Rescan error: ${e.message}`);
+      }
     }
     sendApiResponse(sock, '+OK\n');
     return;
@@ -404,8 +417,8 @@ function handleClient(sock) {
 watchGatewayDir();
 
 const server = net.createServer(handleClient);
-server.listen(PORT, '127.0.0.1', () => {
-  log(`Mock FreeSWITCH ESL listening on 127.0.0.1:${PORT}`);
+server.listen(PORT, '0.0.0.0', () => {
+  log(`Mock FreeSWITCH ESL listening on 0.0.0.0:${PORT} (accessible from Docker at 172.20.0.1:${PORT})`);
   log(`Password: ${PASSWORD}`);
   log(`Gateway dir: ${GATEWAY_DIR}`);
 });

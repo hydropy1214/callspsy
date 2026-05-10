@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# ============================================================
-#  CallsPsy — Get Let's Encrypt SSL Certificate
+# CallsPsy — Let's Encrypt (wrapper around ssl-certbot-webroot.sh)
+# Run after DNS points DOMAIN → this server and nginx serves port 80.
 #
-#  Run this ONCE after your domain DNS is pointing to the server
-#  and nginx is running on port 80.
-#
-#  Usage:
-#    sudo bash scripts/get-ssl-cert.sh
-#    sudo bash scripts/get-ssl-cert.sh --email admin@callspsy.com
-#    sudo bash scripts/get-ssl-cert.sh --staging  # dry-run test
-# ============================================================
+# Usage:
+#   bash scripts/get-ssl-cert.sh
+#   bash scripts/get-ssl-cert.sh --email admin@callspsy.com
+#   bash scripts/get-ssl-cert.sh --staging   # Let's Encrypt staging CA (dry-run)
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+if [[ -f .env ]]; then set -a && source .env && set +a; fi
+
 DOMAIN="${DOMAIN:-callspsy.com}"
-EMAIL="${EMAIL:-admin@callspsy.com}"
+EMAIL="${EMAIL:-admin@${DOMAIN}}"
 STAGING=false
 
 while [[ $# -gt 0 ]]; do
@@ -21,60 +22,25 @@ while [[ $# -gt 0 ]]; do
     --email)   EMAIL="$2"; shift 2 ;;
     --domain)  DOMAIN="$2"; shift 2 ;;
     --staging) STAGING=true; shift ;;
-    *) echo "Unknown: $1"; exit 1 ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
   esac
 done
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  CallsPsy — SSL Certificate Setup"
+echo "  CallsPsy — SSL certificate"
 echo "  Domain : ${DOMAIN}"
 echo "  Email  : ${EMAIL}"
+[[ "$STAGING" == true ]] && echo "  Mode   : STAGING (test CA)"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-# Verify nginx is serving on port 80
-if ! curl -sf "http://${DOMAIN}/.well-known/acme-challenge/test" 2>/dev/null | grep -q "404\|Not Found" 2>/dev/null; then
-  if ! curl -sI "http://${DOMAIN}" 2>/dev/null | grep -q "HTTP"; then
-    echo "⚠  Cannot reach http://${DOMAIN} — make sure:"
-    echo "   1. DNS A record for ${DOMAIN} points to this server"
-    echo "   2. docker compose up -d nginx is running"
-    echo "   3. Port 80 is open in your firewall/security group"
-    read -p "   Continue anyway? [y/N] " yn
-    [[ "${yn,,}" != "y" ]] && exit 1
-  fi
+if ! curl -sI "http://${DOMAIN}" 2>/dev/null | grep -q "HTTP"; then
+  echo "⚠  Cannot reach http://${DOMAIN} — check DNS, nginx, and port 80." >&2
+  read -r -p "Continue anyway? [y/N] " yn || true
+  [[ "${yn,,}" != "y" ]] && exit 1
 fi
 
-STAGING_FLAG=""
-[[ "$STAGING" == "true" ]] && STAGING_FLAG="--staging"
+export SSL_EMAIL="${EMAIL}"
+export DOMAIN="${DOMAIN}"
+[[ "$STAGING" == true ]] && export CERTBOT_STAGING=1
 
-echo ""
-echo "→ Requesting certificate from Let's Encrypt..."
-
-docker compose run --rm certbot certbot certonly \
-  --webroot \
-  --webroot-path=/var/www/certbot \
-  --email "${EMAIL}" \
-  --agree-tos \
-  --no-eff-email \
-  ${STAGING_FLAG} \
-  -d "${DOMAIN}" \
-  -d "www.${DOMAIN}"
-
-echo ""
-echo "→ Copying certs to nginx_ssl volume..."
-docker compose run --rm certbot sh -c "
-  cp /etc/letsencrypt/live/${DOMAIN}/fullchain.pem /etc/letsencrypt/fullchain.pem &&
-  cp /etc/letsencrypt/live/${DOMAIN}/privkey.pem   /etc/letsencrypt/privkey.pem &&
-  echo 'Certs copied OK'
-"
-
-echo ""
-echo "→ Reloading nginx with SSL..."
-docker compose exec nginx nginx -s reload 2>/dev/null || docker compose restart nginx
-
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  ✓ SSL Certificate issued!"
-echo "  ✓ https://${DOMAIN} is now live"
-echo ""
-echo "  Cert auto-renews every 12h via the certbot container."
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+exec bash "${ROOT}/scripts/ssl-certbot-webroot.sh"

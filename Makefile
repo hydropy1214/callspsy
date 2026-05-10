@@ -178,20 +178,11 @@ restore: ## Restore PostgreSQL database (BACKUP=./backups/file.sql.gz)
 
 ##@ SSL / Certificates
 
-ssl-generate: ## Generate self-signed SSL certificate for testing
-	@mkdir -p ./infra/nginx/ssl
-	@openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-		-keyout ./infra/nginx/ssl/privkey.pem \
-		-out ./infra/nginx/ssl/fullchain.pem \
-		-subj "/CN=$(DOMAIN:-localhost)/O=CallsPsy/C=US"
-	@echo "Self-signed cert generated in ./infra/nginx/ssl/"
+ssl-generate: ## Self-signed certs into Docker volume nginx_ssl (so nginx can start)
+	@bash scripts/ssl-bootstrap-selfsigned.sh
 
-ssl-certbot: ## Obtain Let's Encrypt certificate (requires --domain set in .env)
-	@test -n "$(DOMAIN)" || (echo "Set DOMAIN= in .env" && exit 1)
-	@docker run --rm -v $$(pwd)/infra/nginx/ssl:/etc/letsencrypt \
-		-p 80:80 certbot/certbot certonly \
-		--standalone --agree-tos --no-eff-email \
-		--email admin@$(DOMAIN) -d $(DOMAIN)
+ssl-certbot: ## Let's Encrypt via webroot (nginx must be up; set DOMAIN + DNS first)
+	@bash scripts/ssl-certbot-webroot.sh
 
 ##@ Updates
 

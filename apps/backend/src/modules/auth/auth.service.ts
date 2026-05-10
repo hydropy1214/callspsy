@@ -14,6 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { MailService } from './mail.service';
+import { PLAN_DETAILS } from '../billing/billing.service';
 
 @Injectable()
 export class AuthService {
@@ -53,18 +54,19 @@ export class AuthService {
       },
     });
 
-    // Create free trial subscription
+    // Create free trial subscription using PLAN_DETAILS as the single source of truth
+    const trialPlan = PLAN_DETAILS.TRIAL;
     await this.prisma.subscription.create({
       data: {
         organizationId: org.id,
         plan: 'TRIAL',
         status: 'TRIALING',
-        maxConcurrentCalls: 2,
-        maxCampaigns: 1,
-        maxContacts: 1000,
-        maxAudioFiles: 5,
-        maxSipAccounts: 1,
-        trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+        maxConcurrentCalls: trialPlan.maxConcurrent,
+        maxCampaigns: trialPlan.maxCampaigns,
+        maxContacts: trialPlan.maxContacts,
+        maxAudioFiles: trialPlan.maxAudioFiles,
+        maxSipAccounts: trialPlan.maxSipAccounts,
+        trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), // 3-day trial per pricing
       },
     });
 

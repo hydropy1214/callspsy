@@ -37,11 +37,22 @@ const STATUS_ICONS: Record<string, any> = {
   CANCELLED: XCircle,
 }
 
-const AMD_BADGES: Record<string, string> = {
-  HUMAN:   'text-green-400 bg-green-500/10 border-green-500/20',
-  MACHINE: 'text-blue-400 bg-blue-500/10 border-blue-500/20',
-  FAX:     'text-orange-400 bg-orange-500/10 border-orange-500/20',
-  NOTSURE: 'text-muted-foreground bg-muted/20 border-border',
+const AMD_META: Record<string, { label: string; cls: string; tip: string }> = {
+  HUMAN:   { label: 'Human Answered',        cls: 'text-green-400 bg-green-500/10 border-green-500/20',     tip: 'A live human picked up the call.' },
+  MACHINE: { label: 'Voicemail / Machine',   cls: 'text-yellow-400 bg-yellow-500/10 border-yellow-500/20',  tip: 'An answering machine was detected.' },
+  NOTSURE: { label: 'Unknown',               cls: 'text-muted-foreground bg-muted/20 border-border',         tip: 'AMD could not confidently classify the answer.' },
+  SILENCE: { label: 'No Speech',             cls: 'text-gray-400 bg-gray-500/10 border-gray-500/20',         tip: 'No audio was detected after answer.' },
+  FAX:     { label: 'Fax',                   cls: 'text-orange-400 bg-orange-500/10 border-orange-500/20',   tip: 'A fax tone was detected.' },
+}
+
+function AmdBadge({ result }: { result?: string | null }) {
+  if (!result) return <span className="text-xs text-muted-foreground">—</span>
+  const m = AMD_META[result] ?? { label: result, cls: 'text-muted-foreground bg-muted/20 border-border', tip: '' }
+  return (
+    <span title={m.tip} className={`inline-flex items-center text-[11px] font-medium px-1.5 py-0.5 rounded-full border cursor-help ${m.cls}`}>
+      {m.label}
+    </span>
+  )
 }
 
 function StatCard({ label, value, sub, icon: Icon, color = 'text-brand-400' }: {
@@ -310,11 +321,7 @@ export default function CampaignDetailPage() {
                         {log.duration != null ? `${log.duration}s` : '—'}
                       </td>
                       <td className="px-4 py-3">
-                        {log.amdResult ? (
-                          <span className={cn('px-2 py-0.5 rounded-full text-[11px] font-semibold border', AMD_BADGES[log.amdResult] ?? '')}>
-                            {log.amdResult}
-                          </span>
-                        ) : '—'}
+                        <AmdBadge result={log.amdResult} />
                       </td>
                       <td className="px-4 py-3 text-muted-foreground font-mono text-[11px]">
                         {log.hangupCause ?? '—'}

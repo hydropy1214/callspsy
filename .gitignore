@@ -49,6 +49,11 @@ uploads/
 # Prisma generated
 apps/backend/src/prisma/generated/
 
+# Prisma seed compiled output (keep seed.ts only)
+apps/backend/prisma/seed.js
+apps/backend/prisma/seed.js.map
+apps/backend/prisma/seed.d.ts
+
 # FreeSWITCH
 infra/freeswitch/log/
 infra/freeswitch/recordings/

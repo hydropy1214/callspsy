@@ -81,16 +81,23 @@ export class SipService {
     const isHuman     = payload.amdResult === 'HUMAN';
     const isMachine   = payload.amdResult === 'MACHINE';
 
+    // Determine voicemail drop status
+    const amdIsMachine = payload.amdResult === 'MACHINE';
+    const voicemailDropStatus = !isAnswered ? 'NOT_APPLICABLE'
+      : amdIsMachine ? null   // populated separately by voicemail drop event
+      : 'NOT_APPLICABLE';
+
     await this.updateCallLog(payload.callLogId, payload.uuid, {
-      status:          status as any,
-      hangupCause:     cause,
-      hangupAt:        new Date(),
-      duration:        payload.duration,
-      billableDuration: isAnswered ? payload.duration : 0,
-      amdResult:       payload.amdResult as any ?? null,
-      rtpMos:          payload.rtpMos    ?? null,
-      rtpPacketsLost:  payload.rtpPacketsLost ?? null,
-      sipResponseCode: payload.sipStatus ?? null,
+      status:               status as any,
+      hangupCause:          cause,
+      hangupAt:             new Date(),
+      duration:             payload.duration,
+      billableDuration:     isAnswered ? payload.duration : 0,
+      amdResult:            payload.amdResult as any ?? null,
+      rtpMos:               payload.rtpMos    ?? null,
+      rtpPacketsLost:       payload.rtpPacketsLost ?? null,
+      sipResponseCode:      payload.sipStatus ?? null,
+      ...(voicemailDropStatus && { voicemailDropStatus: voicemailDropStatus as any }),
     });
 
     // Update campaign aggregate counters

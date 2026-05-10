@@ -108,13 +108,16 @@ The `setup.sh` script handles this automatically:
 
 ## SSL with Let's Encrypt
 
-```bash
-# After DNS is pointed to your EC2 IP:
-make ssl-certbot
+After DNS points `callspsy.com` and `www.callspsy.com` to your server:
 
-# Then enable HTTPS in nginx
-# Edit infra/nginx/conf.d/callspsy.conf — uncomment HTTPS server block
-docker compose restart nginx
+```bash
+bash scripts/ssl-certbot-webroot.sh
+```
+
+For a temporary self-signed cert on the Docker `nginx_ssl` volume (so nginx starts before DNS is ready):
+
+```bash
+bash scripts/ssl-bootstrap-selfsigned.sh
 ```
 
 ---

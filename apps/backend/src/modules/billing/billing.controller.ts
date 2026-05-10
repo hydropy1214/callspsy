@@ -4,6 +4,7 @@ import {
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { BillingService } from './billing.service';
+import { PLAN_DETAILS } from './billing.service';
 
 @ApiTags('Billing')
 @Controller('billing')
@@ -48,5 +49,34 @@ export class BillingController {
   ) {
     await this.service.handleStripeWebhook(req.rawBody, signature);
     return { received: true };
+  }
+
+  /**
+   * Admin / internal: Set a user's plan directly without Stripe.
+   * Useful for testing all plan types and manually provisioned accounts.
+   * Requires a valid JWT — updates the calling user's own plan.
+   */
+  @Post('admin/set-plan')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Directly set plan (admin / no Stripe)' })
+  adminSetPlan(@Req() req, @Body() body: { plan: string }) {
+    return this.service.adminSetPlan(req.user.id, body.plan);
+  }
+
+  @Get('admin/plans-info')
+  @ApiOperation({ summary: 'Get all plan details with limits' })
+  getPlansInfo() {
+    return Object.entries(PLAN_DETAILS).map(([id, d]) => ({
+      id,
+      name: d.name,
+      price: d.price,
+      period: (d as any).period ?? 'month',
+      maxConcurrent: d.maxConcurrent,
+      maxSipAccounts: d.maxSipAccounts,
+      maxCampaigns: d.maxCampaigns,
+      maxContacts: d.maxContacts,
+      maxAudioFiles: d.maxAudioFiles,
+    }));
   }
 }
