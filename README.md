@@ -10,7 +10,7 @@
 [![Node](https://img.shields.io/badge/Node-20.x-339933?style=flat-square)](#)
 [![NestJS](https://img.shields.io/badge/NestJS-10.x-ea2845?style=flat-square)](#)
 [![Next.js](https://img.shields.io/badge/Next.js-14.x-000000?style=flat-square)](#)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-336791?style=flat-square)](#)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?style=flat-square)](#)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square)](#)
 
 </div>
@@ -30,7 +30,10 @@ CallsPsy is a production-ready, self-hosted SaaS platform for running outbound v
 - [Features](#features)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
-- [Quick Start — Production](#quick-start--production)
+- [Ubuntu production setup](#ubuntu-production-setup)
+- [Quick reference — setup.sh](#quick-reference--setupsh)
+- [HTTPS (Let's Encrypt)](#https-lets-encrypt)
+- [After install checklist](#after-install-checklist)
 - [Local Development](#local-development)
 - [Docker Services](#docker-services)
 - [Environment Variables](#environment-variables)
@@ -263,12 +266,14 @@ callspsy/
 │   └── rtpengine/                     RTP media relay
 │
 ├── scripts/
-│   ├── mock-esl-server.js            Local dev FreeSWITCH ESL simulator
-│   ├── check-sip.sh                  SIP connectivity diagnostic
-│   ├── test-calls.sh                 Bulk call test script
-│   ├── health-check.sh               Service health checker
-│   ├── get-ssl-cert.sh               Certbot automation
-│   └── postgres-init.sql             DB init SQL (extensions, roles)
+│   ├── mock-esl-server.js             Local dev FreeSWITCH ESL simulator
+│   ├── ssl-bootstrap-selfsigned.sh    TLS placeholder on Docker nginx_ssl volume
+│   ├── ssl-certbot-webroot.sh         Let's Encrypt (webroot) + PEM copy for nginx
+│   ├── get-ssl-cert.sh                Interactive wrapper → ssl-certbot-webroot.sh
+│   ├── check-sip.sh                   SIP connectivity diagnostic
+│   ├── test-calls.sh                  Bulk call test script
+│   ├── health-check.sh                Service health checker
+│   └── postgres-init.sql              DB init SQL (extensions, roles)
 │
 ├── docs/
 │   └── aws-deployment.md             AWS EC2 deployment guide
@@ -286,57 +291,138 @@ callspsy/
 
 ---
 
-## Quick Start — Production
+## Ubuntu production setup
 
-### Prerequisites
-- Ubuntu 20.04 / 22.04 (or any modern Linux with Docker)
-- 4 GB RAM minimum (8 GB recommended)
-- A SIP trunk account (Vonage, Twilio SIP, Plivo, Bandwidth, or any standard SIP provider)
+These steps assume a **fresh Ubuntu Server 22.04 LTS** (or **20.04**) with `sudo` access. Other Debian-based distros usually work if Docker installs cleanly.
 
-### One-Command Deploy
+### 1. Server requirements
+
+| Resource | Minimum | Recommended (voice + campaigns) |
+|----------|---------|----------------------------------|
+| RAM | 4 GB | 8 GB+ |
+| Disk | 25 GB free | 40 GB+ SSD |
+| CPU | 2 vCPU | 4+ vCPU |
+| Network | Static public IPv4 | Same + DNS to your domain |
+
+### 2. Open ports
+
+**Always:** TCP **22** (SSH), **80** (HTTP — redirects + Let's Encrypt), **443** (HTTPS).
+
+**For outbound SIP/RTP:** allow **outbound** UDP/TCP as needed; **inbound** SIP/media depends on your topology — see [SIP Configuration](#sip-configuration) and `docs/aws-deployment.md`.
+
+On Ubuntu with **UFW**, `setup.sh` configures this when **not** using `--skip-firewall`. On **AWS / GCP / Azure**, configure **security groups / firewall rules** yourself and run:
 
 ```bash
-git clone https://github.com/callspsy/callspsy.git
-cd callspsy
-sudo ./setup.sh
+sudo ./setup.sh --domain yourdomain.com --skip-firewall
 ```
 
-The script automatically:
-1. Installs Docker and Docker Compose (if not present)
-2. Generates secure random secrets for JWT, DB, Redis, and ESL
-3. Writes a `.env` file from `.env.example`
-4. Creates the PostgreSQL database and runs all migrations
-5. Builds Docker images and starts all services
+### 3. Prepare the server
 
-**With a custom domain (recommended):**
+```bash
+sudo apt-get update
+sudo apt-get install -y git curl ca-certificates
+```
+
+Clone **your** repository (replace with your GitHub URL):
+
+```bash
+git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git
+cd YOUR_REPO
+```
+
+### 4. Run the installer
+
+**Recommended:** pass your public site domain so `.env` gets correct `APP_URL`, `FRONTEND_URL`, and `NEXT_PUBLIC_*` URLs:
+
 ```bash
 sudo ./setup.sh --domain callspsy.com
-# or skip firewall setup (e.g. if using AWS Security Groups):
+```
+
+**AWS / cloud with security groups** (skip local UFW):
+
+```bash
 sudo ./setup.sh --domain callspsy.com --skip-firewall
 ```
 
-After setup, access the dashboard at `http://YOUR_SERVER_IP` (or your domain after DNS propagation).
-
-### SSL Certificate (after DNS points to your server)
-
-Nginx reads TLS files from the **`nginx_ssl` Docker volume** at `fullchain.pem` and `privkey.pem`. On first deploy, `setup.sh` runs `scripts/ssl-bootstrap-selfsigned.sh` so nginx can start; browsers will warn until you install a real certificate.
+**Already have Docker** and only want to skip Docker install:
 
 ```bash
-# After callspsy.com (and www) resolve to this machine and port 80 is reachable:
+sudo ./setup.sh --domain callspsy.com --skip-deps
+```
+
+**Bare IP only** (no HTTPS domain in `.env` yet):
+
+```bash
+sudo ./setup.sh
+```
+
+The script will:
+
+1. Install **Docker Engine** + **Compose plugin** (unless `--skip-deps`)
+2. Optionally configure **UFW** (unless AWS detected or `--skip-firewall`)
+3. Detect **public IP**, generate secrets, write **`.env`**
+4. Pull/build images, start **PostgreSQL**, **Redis**, telephony stack, **backend**, **frontend**, **nginx**
+5. Run **`prisma migrate deploy`** and seed **demo@callspsy.com** / **demo123456**
+6. Run **`scripts/ssl-bootstrap-selfsigned.sh`** so **nginx** has TLS files on the **`nginx_ssl`** volume (browser warning until real certs — next section)
+
+Full logs are appended to **`setup.log`** in the repo root.
+
+---
+
+## Quick reference — setup.sh
+
+| Flag | Meaning |
+|------|---------|
+| `--domain example.com` | Sets HTTPS URLs in `.env` for `example.com` |
+| `--ip x.x.x.x` | Force public IP (if auto-detect is wrong) |
+| `--skip-firewall` | Do not change UFW; use cloud SG rules |
+| `--skip-deps` | Assume Docker is already installed |
+| `--force` | Re-run aggressive reinstall paths (see script) |
+| `--dev` | Skip FreeSWITCH/Kamailio/RTPengine/Coturn; use for **web-only** testing on the server |
+| `-h` / `--help` | Usage |
+
+---
+
+## HTTPS (Let's Encrypt)
+
+Nginx reads **`fullchain.pem`** and **`privkey.pem`** from the **`nginx_ssl` Docker volume** (not from files under `./infra/nginx/ssl` on the host).
+
+1. Point DNS **A** records **callspsy.com** and **www.callspsy.com** to this server (or your apex + **CNAME** for `www`).
+2. Ensure port **80** is reachable from the internet (Certbot **webroot** challenge).
+3. Optional: set `SSL_EMAIL=you@company.com` in `.env`.
+4. Run:
+
+```bash
 bash scripts/ssl-certbot-webroot.sh
-# or:
-make ssl-certbot
+# or: bash scripts/get-ssl-cert.sh --email you@company.com
+# or: make ssl-certbot
 ```
 
-Optional: set `SSL_EMAIL=you@yourcompany.com` in `.env` before running certbot.
+Staging / dry-run CA:
 
 ```bash
-docker compose restart nginx
+CERTBOT_STAGING=1 bash scripts/ssl-certbot-webroot.sh
 ```
+
+Replace bootstrap certs anytime after issuance; reload is handled at the end of the script.
+
+---
+
+## After install checklist
+
+- [ ] Open **`https://your-domain`** (or `http://YOUR_IP` if no domain yet).
+- [ ] Sign in with seeded demo user or register a new account.
+- [ ] **Dashboard → System Status** — PostgreSQL, Redis, ESL/FreeSWITCH healthy for campaigns.
+- [ ] Add a **SIP account** and confirm registration shows **REGISTERED** where applicable.
+- [ ] Change **demo** password; configure **SMTP** (`MAIL_*` in `.env`) for password reset email.
+- [ ] Configure **Stripe** keys if you use billing (`STRIPE_*` in `.env`).
+- [ ] **Git:** push changes with a [Personal Access Token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) or SSH — HTTPS push needs credentials.
 
 ---
 
 ## Local Development
+
+Use this workflow on your laptop or CI — **not** the path used by `./setup.sh` on a production VPS (see **[Ubuntu production setup](#ubuntu-production-setup)**).
 
 ### 1. Install Dependencies
 
@@ -404,14 +490,16 @@ All services are defined in `docker-compose.yml`. The full production stack:
 |-----------|-------|------|---------|
 | `callspsy_backend` | `callspsy-backend` (local build) | `3001` | NestJS REST API + WebSocket |
 | `callspsy_frontend` | `callspsy-frontend` (local build) | `3000` | Next.js production server |
-| `callspsy_postgres` | `postgres:15-alpine` | `5432` (localhost only) | Primary database |
+| `callspsy_postgres` | `postgres:16-alpine` | `5432` (localhost only) | Primary database |
 | `callspsy_redis` | `redis:7-alpine` | `6379` (localhost only) | Job queue + cache |
-| `callspsy_nginx` | `nginx:1.25-alpine` | `80`, `443` | Reverse proxy + SSL termination |
+| `callspsy_nginx` | `nginx:1.25-alpine` | `80`, `443` | Reverse proxy + TLS termination |
 | `callspsy_certbot` | `certbot/certbot` | — | SSL certificate renewal |
 | `callspsy_freeswitch` | `callspsy-freeswitch` (local build) | host | SIP media server (network_mode: host) |
 | `callspsy_kamailio` | `callspsy-kamailio` (local build) | host | SIP proxy (network_mode: host) |
 | `callspsy_rtpengine` | `callspsy-rtpengine` (local build) | host | RTP media relay |
 | `callspsy_coturn` | `coturn/coturn` | `3478` | STUN/TURN (WebRTC NAT traversal) |
+
+> **Compose network:** `docker-compose.yml` pins static IPs on **`callspsy_net`** (`172.20.0.0/24`). If Docker reports **“Pool overlaps”**, change `ipam.config` to a free `/24` (for example `172.21.0.0/24`, gateway `172.21.0.1`) and update every **`172.20.0.*`** address in that file (including **`DATABASE_URL`** / **`REDIS_HOST`** overrides on the **backend** service) so they stay on the new subnet.
 
 > **Note:** FreeSWITCH, Kamailio, and RTPengine use `network_mode: host`. This is a hard requirement — SIP signaling and RTP media will break behind a Docker bridge network due to NAT.
 
@@ -425,7 +513,7 @@ All bridge-mode containers share the `callspsy_net` network (`172.20.0.0/24`):
 | `callspsy_redis` | `172.20.0.11` |
 | `callspsy_backend` | `172.20.0.20` |
 | `callspsy_frontend` | `172.20.0.21` |
-| `callspsy_nginx` | `172.20.0.30` |
+| `callspsy_nginx` | `172.20.0.22` |
 
 ---
 
@@ -488,7 +576,7 @@ Copy `.env.example` to `.env` before starting. The `setup.sh` script auto-genera
 
 ## Pricing Plans
 
-CallsPsy charges for **parallel call capacity** only. All paid plans include unlimited calls, contacts, lists, and campaigns.
+CallsPsy is built around **parallel call capacity** and optional Stripe billing. Marketing copy on the landing page may summarize tiers; **authoritative limits** for enforcement live in the backend (`PLAN_DETAILS` in `apps/backend/src/modules/billing/billing.service.ts`). Adjust there if your commercial packaging changes.
 
 | Plan | Price | Parallel Calls | SIP Accounts |
 |------|-------|---------------|--------------|
@@ -728,6 +816,14 @@ docker compose up -d --build backend
 
 ## Troubleshooting
 
+### Docker error: “Pool overlaps with other one on this address space”
+
+Another Docker network is already using **`172.20.0.0/24`**. Edit `docker-compose.yml` → `networks.callspsy_net.ipam.config` to an unused subnet (keep gateway as `.1`), then update every **`172.20.0.x`** reference in that file (database/redis/backend static IPs and the **`DATABASE_URL` / `REDIS_HOST` overrides** in the `backend` service environment) so they stay consistent.
+
+### Backend stuck — Redis “NOAUTH” or DB connection refused
+
+Ensure **`.env`** inside the repo matches running containers: **`REDIS_PASSWORD`** must match the Redis container **`--requirepass`**, and **`DATABASE_URL`** in **`backend.environment`** must point at the Postgres service IP/port your compose file defines.
+
 ### SIP Account Stays "Unregistered"
 - Verify credentials in your SIP provider portal — wrong password is the most common cause
 - Check that your server IP is whitelisted/allowed by your SIP provider
@@ -770,7 +866,7 @@ npx prisma migrate deploy           # Apply all pending migrations
 |-------|-----------|
 | **Frontend** | Next.js 14 (App Router), TypeScript, Tailwind CSS, Zustand, TanStack Query, Socket.IO client |
 | **Backend** | NestJS 10, TypeScript, BullMQ, Passport JWT, Socket.IO, Swagger |
-| **Database** | PostgreSQL 15 (Prisma ORM) |
+| **Database** | PostgreSQL 16 (Prisma ORM) |
 | **Cache / Queue** | Redis 7 (BullMQ) |
 | **SIP Server** | FreeSWITCH (ESL via `modesl`) |
 | **SIP Proxy** | Kamailio |

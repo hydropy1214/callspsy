@@ -1,5 +1,7 @@
 # Deploying CallsPsy on AWS EC2
 
+The canonical **Ubuntu install sequence**, **`setup.sh` flags**, and **HTTPS** steps are in the root **`README.md`**. This document focuses on **EC2 sizing, security groups, and SIP/NAT** notes.
+
 ## Recommended Instance
 
 | Tier | Instance Type | vCPU | RAM | Notes |
@@ -64,18 +66,27 @@ sudo ./setup.sh
 sudo ./setup.sh --domain app.callspsy.io
 
 # Skip firewall (using Security Groups instead)
-sudo ./setup.sh --skip-firewall
+sudo ./setup.sh --domain callspsy.com --skip-firewall
 ```
 
 ### Step 4: Access CallsPsy
 
+After **`nginx`** is up you normally use **ports 80/443** (not bare Node ports):
+
 ```
-Dashboard:  http://YOUR_EC2_IP:3000
-API:        http://YOUR_EC2_IP:3001/api
-API Docs:   http://YOUR_EC2_IP:3001/api/docs
+Dashboard:  https://YOUR_DOMAIN/       # or http://YOUR_ELASTIC_IP until TLS is issued
+API:        https://YOUR_DOMAIN/api
+API Docs:   https://YOUR_DOMAIN/api/docs
 ```
 
-Demo login: `demo@callspsy.io` / `demo123456`
+Direct container ports (optional, debugging only):
+
+```
+Frontend: http://YOUR_EC2_IP:3000
+API:      http://YOUR_EC2_IP:3001/api
+```
+
+Demo login (seeded by setup): **`demo@callspsy.com`** / **`demo123456`**
 
 ---
 

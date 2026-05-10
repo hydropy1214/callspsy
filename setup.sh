@@ -20,15 +20,18 @@
 #  15. Prints access URLs and management commands
 #
 #  REQUIREMENTS:
-#  - Ubuntu 20.04/22.04 (or any Debian-based Linux)
-#  - 4GB+ RAM, 20GB+ disk
-#  - Ports 80, 443, 3000, 3001, 5060, 5080, 3478, 10000-20000 available
+#  - Ubuntu Server 20.04 / 22.04 LTS recommended (Debian-based; cloud VMs OK)
+#  - sudo/root for Docker install + firewall
+#  - 4GB+ RAM, 20GB+ disk (8GB+ RAM for steady voice workloads)
+#  - Ports 80, 443, 3000, 3001 open as needed; SIP/RTP per docs/README.md
 #
 #  USAGE:
-#  sudo ./setup.sh                     # Auto-detect IP
-#  sudo ./setup.sh --domain callspsy.com  # With custom domain
-#  sudo ./setup.sh --skip-firewall     # AWS (use Security Groups instead)
-#  ./setup.sh --dev                    # Local development
+#  sudo ./setup.sh                                      # Auto-detect public IP
+#  sudo ./setup.sh --domain callspsy.com                 # Production HTTPS URLs in .env
+#  sudo ./setup.sh --domain callspsy.com --skip-firewall # AWS/GCP — use cloud SG instead of UFW
+#  sudo ./setup.sh --skip-deps                          # Docker already installed
+#  sudo ./setup.sh --dev                                # Skip telephony stack (UI/API only)
+#  ./setup.sh --dev                                     # Same without sudo (limited)
 # ============================================================
 set -euo pipefail
 IFS=$'\n\t'
@@ -91,26 +94,29 @@ CallsPsy Setup Script
 Usage: sudo ./setup.sh [OPTIONS]
 
 Options:
-  --domain DOMAIN       Set your domain (e.g. app.callspsy.com)
-  --ip IP               Override auto-detected public IP
-  --skip-deps           Skip Docker installation (already installed)
-  --skip-firewall       Skip firewall setup (use for AWS Security Groups)
-  --force               Force reinstall even if already deployed
-  --dev                 Development mode (uses localhost, disables telephony)
+  --domain DOMAIN       Production hostname (writes https://DOMAIN into .env URLs)
+  --ip IP               Override auto-detected public IP (SIP/RTP/NAT)
+  --skip-deps           Skip Docker installation (Docker already present)
+  --skip-firewall       Skip UFW/firewalld (use cloud Security Groups instead)
+  --force               Force reinstall paths where applicable
+  --dev                 Skip telephony containers (FreeSWITCH/Kamailio/RTPengine/Coturn)
   -h, --help            Show this help
 
 Examples:
-  # AWS EC2 deploy (auto-detects Elastic IP):
-  sudo ./setup.sh --skip-firewall
+  # Ubuntu VPS — domain + UFW:
+  sudo ./setup.sh --domain callspsy.com
 
-  # With custom domain:
-  sudo ./setup.sh --domain app.callspsy.com
+  # AWS EC2 — Security Groups instead of UFW:
+  sudo ./setup.sh --domain callspsy.com --skip-firewall
 
-  # Force rebuild everything:
-  sudo ./setup.sh --force
+  # Docker already installed:
+  sudo ./setup.sh --domain callspsy.com --skip-deps
 
-  # Local development (no telephony):
-  ./setup.sh --dev
+  # Server without SIP stack (API/UI only):
+  sudo ./setup.sh --dev
+
+  # Force rebuild:
+  sudo ./setup.sh --domain callspsy.com --force
 EOF
 }
 
@@ -639,7 +645,7 @@ start_telephony() {
 
   if [[ "$DEV_MODE" == "true" ]]; then
     warn "Dev mode: skipping telephony services (FreeSWITCH/Kamailio/RTPengine/Coturn)"
-    detail "Start telephony with: docker compose --profile telephony up -d"
+    detail "Start telephony later with: docker compose up -d rtpengine coturn kamailio freeswitch"
     return
   fi
 
@@ -782,6 +788,11 @@ print_summary() {
   echo -e "  ${CYAN}SIP Direct:${NC}        ${PUBLIC_IP}:5080 (UDP/TCP) — FreeSWITCH"
   echo -e "  ${CYAN}STUN/TURN:${NC}         ${PUBLIC_IP}:3478 (UDP)"
   echo -e "  ${CYAN}RTP Media:${NC}         ${PUBLIC_IP}:10000-20000 (UDP)"
+  echo ""
+
+  echo -e "${BOLD}  HTTPS (Let's Encrypt — after DNS points here):${NC}"
+  echo -e "  ${DIM}bash scripts/ssl-certbot-webroot.sh${NC}"
+  echo -e "  ${DIM}# or: make ssl-certbot  |  staging: CERTBOT_STAGING=1 bash scripts/ssl-certbot-webroot.sh${NC}"
   echo ""
 
   if [[ "$IS_AWS" == "true" ]]; then
